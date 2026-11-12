@@ -1,0 +1,71 @@
+export class LiveEngine {
+  constructor({ generate, onState = () => {}, onScene = () => {}, now = () => Date.now(), schedule = setTimeout, cancel = clearTimeout, debounce = 350, maxWait = 1200 }) {
+    Object.assign(this, { generate, onState, onScene, now, schedule, cancel, debounce, maxWait });
+    this.epoch = 0; this.latest = ''; this.pendingSince = null; this.timer = null; this.active = null;
+  }
+  submit(text) {
+    this.latest = text.trim();
+    if (!this.latest) { this.reset(); return; }
+    if (this.pendingSince === null) this.pendingSince = this.now();
+    if (this.active) { this.onState('queued'); return; }
+    this.arm();
+  }
+  arm(delay) {
+    this.cancel(this.timer);
+    const wait = delay ?? Math.max(0, Math.min(this.debounce, this.maxWait - (this.now() - this.pendingSince)));
+    this.timer = this.schedule(() => this.run(), wait);
+    this.onState('queued');
+  }
+  async run() {
+    if (this.active || !this.latest) return;
+    const epoch = this.epoch, text = this.latest, controller = new AbortController();
+    const active = { text, controller }; this.active = active; this.pendingSince = null; this.timer = null;
+    this.onState('generating');
+    try {
+      const scene = await this.generate(text, controller.signal, partial => {
+        if (this.epoch === epoch && this.active === active) this.onScene(partial, { partial: true });
+      });
+      if (this.epoch === epoch && this.active === active) { this.onScene(scene, { partial: false }); this.onState('ready'); }
+    } catch (error) {
+      if (this.epoch === epoch && error.name !== 'AbortError') { this.onState('error', error); this.pendingSince = null; this.latest = text; }
+    } finally {
+      if (this.active === active) {
+        this.active = null;
+        if (this.epoch === epoch && this.latest !== text) this.arm(100);
+      }
+    }
+  }
+  reset() {
+    this.epoch++; this.cancel(this.timer); this.timer = null;
+    this.active?.controller.abort(); this.active = null; this.latest = ''; this.pendingSince = null;
+  }
+}
+
+// Consume SSE safely even when UTF-8 or event boundaries straddle chunks.
+export async function consumeResponses(stream, onDelta) {
+  if (!stream) throw Error('The model did not return a response stream.');
+  const reader = stream.getReader(), decoder = new TextDecoder();
+  let pending = '', finished = false, output = '';
+  function event(frame) {
+    const data = frame.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+    if (!data || data === '[DONE]') return;
+    const value = JSON.parse(data);
+    if (value.type === 'response.output_text.delta') { output += value.delta; onDelta(output); }
+    else if (value.type === 'response.refusal.delta') throw Error('The model could not diagram this request. Try rephrasing it.');
+    else if (value.type === 'response.completed') finished = true;
+    else if (['error', 'response.failed', 'response.incomplete'].includes(value.type)) throw Error('The model response was interrupted or incomplete. Try again.');
+  }
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      pending += decoder.decode(value, { stream: !done });
+      pending = pending.replace(/\r\n/g, '\n');
+      let end;
+      while ((end = pending.indexOf('\n\n')) >= 0) { const frame = pending.slice(0, end); pending = pending.slice(end + 2); event(frame); }
+      if (done) break;
+    }
+    if (pending.trim()) event(pending);
+    if (!finished) throw Error('The model connection ended before the diagram was complete. Try again.');
+    return output;
+  } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+}
