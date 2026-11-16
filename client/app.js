@@ -232,11 +232,14 @@ async function connectModel(event) {
   const timeout = setTimeout(() => checkController.abort(), 40000);
   setConnectionBusy(true);
   connectionFeedback('Checking your API key, model access, and available credit…', 'checking');
+  let connectionVerified = false;
   try {
     const response = await fetch('/api/connection', { method: 'POST', signal: checkController.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionKey: key, model: selectedModel }) });
     const result = await response.json().catch(() => { throw Error('The connection service returned an unreadable response. Reload the page and try again.'); });
     if (attempt !== connectionAttempt) return;
     if (!response.ok || result.connected !== true) throw Error(result.error || 'The model connection could not be verified. Try again.');
+    connectionVerified = true;
+    connectionController = null;
     engine.reset(); modelError = false; sessionKey = key; $('key').value = ''; model = result.model || selectedModel;
     $('mode').textContent = 'AI connected · ' + model;
     setConnectionBusy(false); closeConnection();
@@ -247,7 +250,7 @@ async function connectModel(event) {
     if (!sampleMode && $('transcript').value.trim()) updateTranscript(); else if (!scene.nodes.length) render(empty());
   } catch (error) {
     if (attempt !== connectionAttempt) return;
-    connectionFeedback(error.name === 'AbortError' ? 'The connection check timed out. Check your network and try again.' : error instanceof TypeError ? 'Could not reach the connection service. Check your network and try again.' : error.message);
+    connectionFeedback(connectionVerified ? 'The model accepted the connection, but the page could not finish updating. Reload the app and try again.' : error.name === 'AbortError' ? 'The connection check timed out. Check your network and try again.' : error instanceof TypeError ? 'Could not reach the connection service. Check your network and try again.' : error.message);
     $('connect').textContent = 'Try connection again';
   } finally {
     clearTimeout(timeout);

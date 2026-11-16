@@ -1,5 +1,5 @@
 export class LiveEngine {
-  constructor({ generate, onState = () => {}, onScene = () => {}, now = () => Date.now(), schedule = setTimeout, cancel = clearTimeout, debounce = 350, maxWait = 1200 }) {
+  constructor({ generate, onState = () => {}, onScene = () => {}, now = () => Date.now(), schedule = (handler, delay) => globalThis.setTimeout(handler, delay), cancel = id => globalThis.clearTimeout(id), debounce = 350, maxWait = 1200 }) {
     Object.assign(this, { generate, onState, onScene, now, schedule, cancel, debounce, maxWait });
     this.epoch = 0; this.latest = ''; this.pendingSince = null; this.timer = null; this.active = null;
   }

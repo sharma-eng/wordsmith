@@ -22,7 +22,7 @@ Sites dispatch enforces the existing owner-only audience. The app must stay priv
 
 ## Build and checks
 
-No dependencies. Node 22 or later:
+No runtime dependencies. Node 22 or later:
 
 ```sh
 node --test tests/*.test.mjs
@@ -31,6 +31,8 @@ node scripts/build.mjs
 
 Source assets live in `client/`, shared scene validation in `client/scene.mjs`, and the backend in `worker/index.mjs`. The build combines the browser modules into one deferred script, so the controls do not rely on module imports in embedded browsers. The deterministic build embeds the assets into a Worker module at `dist/server/index.js`. Package `.openai/hosting.json` and `dist/` for Sites.
 
-Tests cover the request queue under continuous speech, stale-response isolation, fragmented SSE, partial JSON components, model errors, secret handling, graph cycles, scene validation, simulated recognition, and the client-to-model-stream integration. Provider responses are mocked: live model quality and latency require an active API key. Real microphone and visual browser QA remain unverified because this environment does not expose the supported browser-control tool.
+The browser regression uses installed Playwright and Chromium (`CANVAS_CHROMIUM` can override the executable). Run `npm run test:browser` after building. It checks native browser timer behavior, successful connection confirmation, typed and simulated spoken diagram generation, clear, samples, and rejected keys.
+
+Tests cover the request queue under continuous speech, stale-response isolation, fragmented SSE, partial JSON components, model errors, secret handling, graph cycles, scene validation, simulated recognition, and the client-to-model-stream integration. Provider responses are mocked: live model quality and latency require an active API key. Real microphone capture and direct control of the user’s signed-in app tab remain unverified. The Chromium browser regression uses synthetic provider responses; production logs independently confirmed successful real connection checks.
 
 API documentation: https://developers.openai.com/api/docs/guides/structured-outputs and https://developers.openai.com/api/docs/guides/streaming-responses

@@ -121,3 +121,15 @@ test('connection check reports billing and incomplete responses instead of accep
   assert.equal(incomplete.status, 502); assert.match((await incomplete.json()).error, /did not complete/);
   const missing = await handleRequest(connectionReq({})); assert.equal(missing.status, 503);
 });
+
+test('default queue timers preserve the browser Window receiver', () => {
+  const originalSet = globalThis.setTimeout, originalClear = globalThis.clearTimeout;
+  let scheduled = 0, canceled = 0;
+  globalThis.setTimeout = function (handler, delay) { assert.equal(this, globalThis); assert.equal(typeof handler, 'function'); assert.ok(delay >= 0); scheduled++; return 101; };
+  globalThis.clearTimeout = function () { assert.equal(this, globalThis); canceled++; };
+  try {
+    const engine = new LiveEngine({ generate: async () => diagram });
+    engine.submit('A live idea'); engine.reset();
+    assert.equal(scheduled, 1); assert.ok(canceled >= 2);
+  } finally { globalThis.setTimeout = originalSet; globalThis.clearTimeout = originalClear; }
+});
