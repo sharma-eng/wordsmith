@@ -2,7 +2,14 @@ import fs from 'node:fs';
 const manifest = JSON.parse(fs.readFileSync('.openai/hosting.json', 'utf8'));
 const files = {};
 for (const [name, type] of Object.entries({ 'index.html': 'text/html; charset=utf-8', 'style.css': 'text/css; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'scene.mjs': 'text/javascript; charset=utf-8', 'live-engine.mjs': 'text/javascript; charset=utf-8' })) {
-  files[name === 'index.html' ? '/' : '/' + name] = { type, content: fs.readFileSync('client/' + name, 'utf8') };
+  let content = fs.readFileSync('client/' + name, 'utf8');
+  if (name === 'app.js') {
+    const sharedClient = fs.readFileSync('client/scene.mjs', 'utf8').replace(/^export /gm, '');
+    const engine = fs.readFileSync('client/live-engine.mjs', 'utf8').replace(/^export /gm, '');
+    const app = content.replace(/^import .*?;\n/gm, '');
+    content = '(function () { \"use strict\";\n' + sharedClient + '\n' + engine + '\n' + app + '\n})();';
+  }
+  files[name === 'index.html' ? '/' : '/' + name] = { type, content };
 }
 let shared = fs.readFileSync('client/scene.mjs', 'utf8').replace(/^export /gm, '');
 let worker = fs.readFileSync('worker/index.mjs', 'utf8').replace(/^import .*?;\n/, '');

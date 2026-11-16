@@ -13,7 +13,8 @@ function json(value, status = 200) {
 export async function handleRequest(request, env = {}, fetcher = fetch, files = {}) {
   const url = new URL(request.url);
   if (url.pathname === '/api/config' && request.method === 'GET') return json({ configured: Boolean(env.OPENAI_API_KEY), provider: 'OpenAI', model: env.OPENAI_MODEL || 'gpt-4.1-mini' });
-  if (url.pathname === '/api/scene') {
+  const connectionCheck = url.pathname === '/api/connection';
+  if (connectionCheck || url.pathname === '/api/scene') {
     if (request.method !== 'POST') return json({ error: 'Use POST for diagram generation.' }, 405);
     if (request.headers.get('Origin') && request.headers.get('Origin') !== url.origin) return json({ error: 'Request origin is not allowed.' }, 403);
     if (!request.headers.get('Content-Type')?.startsWith('application/json')) return json({ error: 'Send JSON.' }, 415);
@@ -30,8 +31,8 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
       const data = new Uint8Array(size); let at = 0; for (const chunk of chunks) { data.set(chunk, at); at += chunk.length; }
       body = JSON.parse(new TextDecoder().decode(data));
     } catch { return json({ error: 'Invalid request body.' }, 400); }
-    if (!body || typeof body.transcript !== 'string' || !body.transcript.trim()) return json({ error: 'A transcript is required.' }, 400);
-    if (body.transcript.length > 24000) return json({ error: 'This session is full. Export the diagram, then start a new session.' }, 413);
+    if (!body || typeof body !== 'object' || Array.isArray(body) || (!connectionCheck && (typeof body.transcript !== 'string' || !body.transcript.trim()))) return json({ error: 'A transcript is required.' }, 400);
+    if (!connectionCheck && body.transcript.length > 24000) return json({ error: 'This session is full. Export the diagram, then start a new session.' }, 413);
     const key = env.OPENAI_API_KEY || (typeof body.sessionKey === 'string' ? body.sessionKey.trim() : '');
     if (!key) return json({ error: 'Connect an OpenAI model to interpret your speech. No model API credential is configured.', code: 'MODEL_NOT_CONFIGURED' }, 503);
     if (key.length > 512) return json({ error: 'Invalid API credential.' }, 400);
@@ -45,7 +46,7 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
       upstream = await fetcher('https://api.openai.com/v1/responses', {
         method: 'POST', signal: AbortSignal.any([request.signal, AbortSignal.timeout(35000)]),
         headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, stream: true, store: false, max_output_tokens: 2400,
+        body: JSON.stringify(connectionCheck ? { model, store: false, max_output_tokens: 32, input: 'Reply with the single word ready.' } : { model, stream: true, store: false, max_output_tokens: 2400,
           instructions,
           input: [{ role: 'user', content: JSON.stringify({ requested_layout: layout, previous_scene: previous, transcript: body.transcript }) }],
           text: { format: { type: 'json_schema', name: 'live_visual_scene', strict: true, schema: sceneSchema } }
@@ -54,9 +55,19 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
     } catch (error) { return json({ error: error.name === 'TimeoutError' ? 'The model timed out. Try again.' : 'Could not reach the model. Check the connection and try again.' }, 502); }
     if (!upstream.ok) {
       const status = upstream.status;
+      let providerCode = '';
+      try { providerCode = (await upstream.json()).error?.code || ''; } catch {}
       const messages = { 401: 'The API key was rejected. Reconnect with a valid key.', 403: 'This API key cannot access the model.', 404: 'That model is unavailable to this API key. Choose another model.', 429: 'The model account has reached a quota or rate limit. Check billing or try again shortly.' };
-      await upstream.body?.cancel().catch(() => {});
-      return json({ error: messages[status] || 'The model could not generate a diagram. Try again.', upstream_status: status }, status === 429 ? 429 : 502);
+      const creditError = ['insufficient_quota', 'credit_balance_exhausted', 'organization_spend_limit_exceeded', 'project_spend_limit_exceeded', 'organization_usage_limit_exceeded'].includes(providerCode);
+      const error = creditError ? 'This API account has no available credit or has reached a spending limit. Check its API billing and limits, then try again.' : messages[status] || 'The model could not complete the request. Check the selected model and try again.';
+      return json({ error, upstream_status: status }, [401, 403, 404, 429].includes(status) ? status : 502);
+    }
+    if (connectionCheck) {
+      let result;
+      try { result = await upstream.json(); } catch { return json({ error: 'The model returned an unreadable connection check. Try again.' }, 502); }
+      const hasText = Array.isArray(result?.output) && result.output.some(item => item.type === 'message' && item.content?.some(content => content.type === 'output_text' && content.text));
+      if (result.status !== 'completed' || !hasText) return json({ error: 'The model did not complete the connection check. Try again or choose another model.' }, 502);
+      return json({ connected: true, model });
     }
     return new Response(upstream.body, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Model': model } });
   }

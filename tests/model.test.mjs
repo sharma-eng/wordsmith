@@ -104,3 +104,20 @@ test('graph layout follows relationships and handles cycles without overlaps', (
   const map = positionScene(many, 'mindmap'); const points = [...map.points.values()];
   for (let i = 0; i < points.length; i++) for (let j = i + 1; j < points.length; j++) assert.ok(Math.abs(points[i].x - points[j].x) >= 210 || Math.abs(points[i].y - points[j].y) >= 126);
 });
+
+const connectionReq = body => new Request('https://canvas.example/api/connection', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://canvas.example' }, body: JSON.stringify(body) });
+test('connection check calls the selected model without streaming or persisting the key', async () => {
+  let payload;
+  const response = await handleRequest(connectionReq({ sessionKey: 'test-session-key', model: 'gpt-4.1-mini' }), {}, async (url, options) => {
+    assert.equal(url, 'https://api.openai.com/v1/responses'); assert.equal(options.headers.Authorization, 'Bearer test-session-key'); payload = JSON.parse(options.body);
+    return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'ready' }] }] });
+  });
+  assert.equal(response.status, 200); assert.deepEqual(await response.json(), { connected: true, model: 'gpt-4.1-mini' }); assert.equal(payload.store, false); assert.equal(payload.max_output_tokens, 32); assert.equal(payload.stream, undefined); assert.ok(!JSON.stringify(payload).includes('test-session-key'));
+});
+test('connection check reports billing and incomplete responses instead of accepting a broken connection', async () => {
+  const credits = await handleRequest(connectionReq({ sessionKey: 'test-key' }), {}, async () => Response.json({ error: { code: 'insufficient_quota' } }, { status: 429 }));
+  assert.equal(credits.status, 429); assert.match((await credits.json()).error, /available credit/);
+  const incomplete = await handleRequest(connectionReq({ sessionKey: 'test-key' }), {}, async () => Response.json({ status: 'incomplete', output: [] }));
+  assert.equal(incomplete.status, 502); assert.match((await incomplete.json()).error, /did not complete/);
+  const missing = await handleRequest(connectionReq({})); assert.equal(missing.status, 503);
+});

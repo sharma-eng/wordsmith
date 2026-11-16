@@ -14,6 +14,8 @@ Components: actor, process, database, queue, decision, note, code. Layouts: flow
 
 Configure `OPENAI_API_KEY` as a Sites runtime secret using the OpenAI Developers plugin's `openai-platform-api-key` skill and its approval flow. `OPENAI_MODEL` defaults to `gpt-4.1-mini` and can be set as a runtime variable. Do not put keys in source, the hosting manifest, or chat.
 
+The Model connection panel runs a small non-streaming model request when Connect is pressed. It shows a checking state, validates model access, and reports rejected keys, quota/billing errors, and network failures beside the button. The panel is rendered in the page and does not require native dialog support.
+
 Alternatively, the app accepts a session key held only in browser memory. It is forwarded through the private server to OpenAI and never saved by the app. A server-configured key takes precedence and is never returned to the browser. Usage is billed to the key's account.
 
 Sites dispatch enforces the existing owner-only audience. The app must stay private; changing access would require revisiting API authorization and usage limits. There are no app storage bindings or transcript persistence.
@@ -27,7 +29,7 @@ node --test tests/*.test.mjs
 node scripts/build.mjs
 ```
 
-Source assets live in `client/`, shared scene validation in `client/scene.mjs`, and the backend in `worker/index.mjs`. The deterministic build embeds the assets into a Worker module at `dist/server/index.js`. Package `.openai/hosting.json` and `dist/` for Sites.
+Source assets live in `client/`, shared scene validation in `client/scene.mjs`, and the backend in `worker/index.mjs`. The build combines the browser modules into one deferred script, so the controls do not rely on module imports in embedded browsers. The deterministic build embeds the assets into a Worker module at `dist/server/index.js`. Package `.openai/hosting.json` and `dist/` for Sites.
 
 Tests cover the request queue under continuous speech, stale-response isolation, fragmented SSE, partial JSON components, model errors, secret handling, graph cycles, scene validation, simulated recognition, and the client-to-model-stream integration. Provider responses are mocked: live model quality and latency require an active API key. Real microphone and visual browser QA remain unverified because this environment does not expose the supported browser-control tool.
 
