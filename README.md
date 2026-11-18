@@ -1,6 +1,8 @@
 # Spoken Canvas
 
-A private voice-to-visual meeting workspace powered by a streaming OpenAI model.
+A private voice-to-visual meeting workspace powered by a streaming OpenAI model. The interface uses a full-window paper canvas, ink diagrams, editorial typography, and a compact voice dock. Transcript, examples, and layout/export tools open on demand. All fonts are bundled locally with their licenses.
+
+Use Space to start or pause listening and T to open the transcript when not editing a field. Flow and architecture diagrams arrange vertically on phones; drag to pan, use the zoom controls, or choose Fit to reset the view. Focus mode keeps the voice control available.
 
 ## Architecture
 

@@ -2,11 +2,12 @@ import { validateScene, partialScene, positionScene } from './scene.mjs';
 import { LiveEngine, consumeResponses } from './live-engine.mjs';
 
 const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
-const empty = () => ({ title: 'Your next idea starts here', type: 'flow', nodes: [], edges: [] });
+const empty = () => ({ title: 'Untitled thought', type: 'flow', nodes: [], edges: [] });
 let scene = empty(), committed = empty(), layout = 'auto', history = [], sessionKey = '', serverReady = false, model = 'gpt-4.1-mini';
 let demoTimer = null, listening = false, recognition, speechBase = '', sessionFinal = '', speechActive = false, restarting = null, restartOnEnd = false;
 let modelError = false, connectionBusy = false, connectionAttempt = 0, connectionController = null, connectionFocus = null;
 let sampleMode = false, generationStart = 0, firstComponent = false, fitted = { width: 1100, height: 660 }, zoom = 1;
+let panX = 0, panY = 0, drag = null;
 
 const examples = [
   { label: 'System architecture', text: 'We have a frontend that calls an API. The API writes to Postgres and publishes events to a queue. A worker consumes the queue and sends emails.', scene: { title: 'An event-driven application', type: 'architecture', nodes: [
@@ -42,34 +43,47 @@ function lines(text, width = 22, max = 3) {
 }
 function view() {
   const width = fitted.width / zoom, height = fitted.height / zoom;
-  $('visual').setAttribute('viewBox', `${(fitted.width - width) / 2} ${(fitted.height - height) / 2} ${width} ${height}`);
+  $('visual').setAttribute('viewBox', `${(fitted.width - width) / 2 + panX} ${(fitted.height - height) / 2 + panY} ${width} ${height}`);
   $('zoom-level').textContent = Math.round(zoom * 100) + '%';
 }
 function render(next, { remember = false } = {}) {
   if (remember && JSON.stringify(next) !== JSON.stringify(committed)) { history.push(committed); history = history.slice(-30); committed = next; }
   scene = next;
-  const svg = $('visual'); svg.replaceChildren(); svg.append(svgEl('title', {}, next.title));
+  document.body.classList.toggle('has-scene', next.nodes.length > 0);
+  $('empty-state').hidden = next.nodes.length > 0;
+  const svg = $('visual'); svg.setAttribute('data-empty', String(!next.nodes.length)); svg.replaceChildren(); svg.append(svgEl('title', {}, next.title));
   const marker = svgEl('marker', { id: 'arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: 'auto' });
-  marker.append(svgEl('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: '#879e76' }));
+  marker.append(svgEl('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: '#938d81' }));
   const defs = svgEl('defs'); defs.append(marker); svg.append(defs);
   $('canvas-title').textContent = next.title;
   $('count').textContent = `${next.nodes.length} components · ${next.edges.length} ${next.edges.length === 1 ? 'connection' : 'connections'}`;
   $('undo').disabled = !history.length;
-  if (!next.nodes.length) {
-    fitted = { width: 1100, height: 660 }; view();
-    const ready = serverReady || sessionKey;
-    svg.append(svgEl('circle', { cx: 550, cy: 240, r: 52, fill: '#f1f5e8', stroke: '#e3ead8' }), svgEl('text', { x: 550, y: 255, 'text-anchor': 'middle', fill: '#93a66e', 'font-size': 43 }, '◈'),
-      svgEl('text', { x: 550, y: 338, 'text-anchor': 'middle', fill: '#4c6540', 'font-size': 25, 'font-family': 'Manrope, sans-serif' }, ready ? 'Think out loud. Watch it take shape.' : 'Connect a model. Bring your ideas to life.'),
-      svgEl('text', { x: 550, y: 375, 'text-anchor': 'middle', fill: '#798970', 'font-size': 14 }, ready ? 'Your AI will select and connect components as you speak.' : 'Free-form speech needs a model connection. Samples show the canvas.'));
-    return;
-  }
+  if (!next.nodes.length) { fitted = { width: 1100, height: 660 }; panX = panY = 0; view(); return; }
   const effectiveLayout = layout === 'auto' ? next.type : layout;
-  const positions = positionScene(next, effectiveLayout); fitted = positions; view();
+  const compact = typeof window.innerWidth === 'number' && window.innerWidth < 600;
+  let positions = positionScene(next, effectiveLayout);
+  if (compact && ['flow', 'architecture'].includes(effectiveLayout) && next.edges.length) {
+    const layers = new Map();
+    for (const node of next.nodes) {
+      const rank = positions.points.get(node.id).x;
+      if (!layers.has(rank)) layers.set(rank, []);
+      layers.get(rank).push(node);
+    }
+    const ordered = [...layers.entries()].sort((a, b) => a[0] - b[0]);
+    const width = Math.max(500, Math.max(...ordered.map(([, nodes]) => nodes.length)) * 245 + 65);
+    const height = Math.max(620, ordered.length * 165 + 70), points = new Map();
+    ordered.forEach(([, nodes], rank) => nodes.forEach((node, index) => points.set(node.id, { x: width / 2 + (index - (nodes.length - 1) / 2) * 245, y: 85 + rank * 165 })));
+    positions = { points, width, height };
+  }
+  fitted = positions; view();
   for (const edge of next.edges) {
     const a = positions.points.get(edge.from), b = positions.points.get(edge.to);
     if (!a || !b) continue;
     let d, lx, ly;
-    if (Math.abs(b.x - a.x) > 110) {
+    if (compact && Math.abs(b.y - a.y) > 80) {
+      const direction = Math.sign(b.y - a.y), ay = a.y + direction * 56, by = b.y - direction * 63, mid = (ay + by) / 2;
+      d = `M ${a.x} ${ay} C ${a.x} ${mid} ${b.x} ${mid} ${b.x} ${by}`; lx = (a.x + b.x) / 2 + (Math.abs(a.x - b.x) < 40 ? 28 : 0); ly = mid - 10;
+    } else if (Math.abs(b.x - a.x) > 110) {
       const direction = Math.sign(b.x - a.x), ax = a.x + direction * 105, bx = b.x - direction * 112;
       if (direction > 0) { const mid = (ax + bx) / 2; d = `M ${ax} ${a.y} C ${mid} ${a.y} ${mid} ${b.y} ${bx} ${b.y}`; lx = mid; ly = (a.y + b.y) / 2 - 13; }
       else { const bottom = Math.max(a.y, b.y) + 110; d = `M ${a.x} ${a.y + 56} C ${a.x} ${bottom} ${b.x} ${bottom} ${b.x} ${b.y + 63}`; lx = (a.x + b.x) / 2; ly = bottom - 12; }
@@ -77,28 +91,28 @@ function render(next, { remember = false } = {}) {
       const direction = Math.sign(b.y - a.y) || 1, ay = a.y + direction * 56, by = b.y - direction * 63;
       d = `M ${a.x} ${ay} L ${b.x} ${by}`; lx = (a.x + b.x) / 2 + 28; ly = (ay + by) / 2;
     }
-    svg.append(svgEl('path', { d, fill: 'none', stroke: '#99af88', 'stroke-width': 1.8, 'marker-end': 'url(#arrow)' }));
+    svg.append(svgEl('path', { d, fill: 'none', stroke: '#aaa397', 'stroke-width': 1.2, 'marker-end': 'url(#arrow)' }));
     if (edge.label) {
       const width = Math.min(155, edge.label.length * 5.8 + 14);
-      svg.append(svgEl('rect', { x: lx - width / 2, y: ly - 11, width, height: 21, rx: 5, fill: '#fff', stroke: '#edf1e7' }), svgEl('text', { x: lx, y: ly + 3, 'text-anchor': 'middle', fill: '#6f825e', 'font-size': 10 }, edge.label));
+      svg.append(svgEl('rect', { x: lx - width / 2, y: ly - 11, width, height: 21, rx: 2, fill: '#f7f5f0', stroke: '#f7f5f0' }), svgEl('text', { x: lx, y: ly + 3, 'text-anchor': 'middle', fill: '#7c7569', 'font-size': 10 }, edge.label));
     }
   }
   next.nodes.forEach(node => {
     const { x, y } = positions.points.get(node.id), group = svgEl('g', { 'data-node': node.id });
     group.append(svgEl('title', {}, node.label + (node.detail ? ': ' + node.detail : '')));
-    const color = node.kind === 'database' ? '#f0f4fa' : node.kind === 'queue' ? '#faf3e9' : node.kind === 'decision' ? '#f5f1fa' : '#f7faf2';
-    if (node.kind === 'decision') group.append(svgEl('path', { d: `M ${x} ${y - 63} L ${x + 113} ${y} L ${x} ${y + 63} L ${x - 113} ${y} Z`, fill: color, stroke: '#cfc2dc', 'stroke-width': 1.5 }));
+    const color = '#fbfaf6';
+    if (node.kind === 'decision') group.append(svgEl('path', { d: `M ${x} ${y - 63} L ${x + 113} ${y} L ${x} ${y + 63} L ${x - 113} ${y} Z`, fill: color, stroke: '#c9c3b6', 'stroke-width': 1.0 }));
     else {
-      if (node.kind === 'queue') group.append(svgEl('rect', { x: x - 99, y: y - 62, width: 198, height: 107, rx: 10, fill: '#fbf5eb', stroke: '#e5d4b6' }));
-      group.append(svgEl('rect', { x: x - 105, y: y - 55, width: 210, height: 110, rx: node.kind === 'database' ? 17 : 11, fill: color, stroke: '#cfdcc4', 'stroke-width': 1.5 }));
-      if (node.kind === 'database') group.append(svgEl('ellipse', { cx: x, cy: y - 43, rx: 105, ry: 12, fill: '#eaf0f9', stroke: '#ccd7e4' }));
+      if (node.kind === 'queue') group.append(svgEl('rect', { x: x - 99, y: y - 62, width: 198, height: 107, rx: 10, fill: '#eeebe3', stroke: '#d6d0c4' }));
+      group.append(svgEl('rect', { x: x - 105, y: y - 55, width: 210, height: 110, rx: node.kind === 'database' ? 17 : 4, fill: color, stroke: '#cec8bd', 'stroke-width': 1.0 }));
+      if (node.kind === 'database') group.append(svgEl('ellipse', { cx: x, cy: y - 43, rx: 105, ry: 12, fill: '#f3f0e9', stroke: '#cec8bd' }));
     }
     const headerY = node.kind === 'database' ? y - 18 : y - 32;
-    group.append(svgEl('text', { x, y: headerY, 'text-anchor': 'middle', fill: '#8b9b7e', 'font-size': 8, 'letter-spacing': 1.5 }, node.kind.toUpperCase()));
-    const labelLines = lines(node.label, node.kind === 'decision' ? 17 : 23, 2);
+    if (!compact) group.append(svgEl('text', { x, y: headerY, 'text-anchor': 'middle', fill: '#8d8679', 'font-size': 8, 'font-family': 'IBM Plex Mono, monospace', 'letter-spacing': 1.1 }, node.kind.toUpperCase()));
+    const labelLines = lines(node.label, compact ? 18 : node.kind === 'decision' ? 17 : 23, 2);
     const base = y + (node.kind === 'database' ? 7 : 0) - (labelLines.length - 1) * 7;
-    labelLines.forEach((line, i) => group.append(svgEl('text', { x, y: base + i * 17, 'text-anchor': 'middle', fill: '#35503b', 'font-size': 14, 'font-family': node.kind === 'code' ? 'monospace' : 'DM Sans, sans-serif', 'font-weight': 500 }, line)));
-    if (node.detail && node.kind !== 'decision') group.append(svgEl('text', { x, y: y + 34, 'text-anchor': 'middle', fill: '#7e8e71', 'font-size': 10 }, lines(node.detail, 31, 1)[0]));
+    labelLines.forEach((line, i) => group.append(svgEl('text', { x, y: base + i * 17, 'text-anchor': 'middle', fill: '#312e28', 'font-size': compact ? 20 : 16, 'font-family': node.kind === 'code' ? 'monospace' : 'DM Sans, sans-serif', 'font-weight': 500 }, line)));
+    if (!compact && node.detail && node.kind !== 'decision') group.append(svgEl('text', { x, y: y + 34, 'text-anchor': 'middle', fill: '#8b8376', 'font-size': 10 }, lines(node.detail, 31, 1)[0]));
     svg.append(group);
   });
 }
@@ -114,7 +128,7 @@ const engine = new LiveEngine({
       render(committed);
       $('render-status').textContent = 'MODEL CONNECTION NEEDS ATTENTION';
       $('model-notice').hidden = false; $('model-notice').dataset.state = 'error'; $('model-message').textContent = error.message;
-      $('retry').hidden = false; $('mode').textContent = 'Model error';
+      $('retry').hidden = false; $('mode').textContent = 'Model error'; document.body.dataset.model = 'error';
     }
   },
   onScene(next, meta) {
@@ -155,13 +169,17 @@ function resetCanvas() {
   stopDemo(); pauseSpeech(); engine.reset(); sampleMode = false; speechBase = ''; sessionFinal = '';
   $('transcript').value = ''; history = []; committed = empty(); zoom = 1; render(committed);
   $('latency').textContent = 'Waiting for an idea'; $('render-status').textContent = serverReady || sessionKey ? 'MODEL READY' : 'MODEL SETUP REQUIRED';
+  $('model-notice').hidden = Boolean(serverReady || sessionKey); $('model-notice').dataset.state = '';
+  $('model-message').textContent = 'Connect your model to begin.';
+  $('setup-model').textContent = serverReady || sessionKey ? 'Model settings' : 'Connect model';
 }
-function stopDemo() { clearInterval(demoTimer); demoTimer = null; $('demo').textContent = '▶ See a sample build'; }
+function stopDemo() { clearInterval(demoTimer); demoTimer = null; $('demo').textContent = 'Watch a thought unfold'; }
 function showExample(example, animate = false) {
+  setExamplesOpen(false); panX = panY = 0;
   stopDemo(); pauseSpeech(); engine.reset(); sampleMode = true; zoom = 1;
   $('transcript').value = example.text; speechBase = example.text;
   $('render-status').textContent = 'SAMPLE DIAGRAM · NOT LIVE AI'; $('latency').textContent = 'Sample component library';
-  $('model-notice').hidden = false; $('model-message').textContent = 'This is a prepared sample. Start speaking or edit the transcript to generate with your connected model.';
+  $('model-notice').hidden = false; $('model-message').textContent = serverReady || sessionKey ? 'Prepared example. Start speaking to make it your own.' : 'Prepared example. Connect a model to explore your own idea.';
   $('retry').hidden = true;
   if (!animate) { render(validateScene(example.scene), { remember: true }); return; }
   let count = 1;
@@ -170,7 +188,7 @@ function showExample(example, animate = false) {
     render(validateScene({ ...example.scene, nodes, edges: example.scene.edges.filter(e => ids.has(e.from) && ids.has(e.to)) }));
     if (count++ >= example.scene.nodes.length) { stopDemo(); render(validateScene(example.scene), { remember: true }); }
   }
-  $('demo').textContent = '■ Stop sample'; tick(); demoTimer = setInterval(tick, 550);
+  $('demo').textContent = 'Stop sample —'; tick(); demoTimer = setInterval(tick, 550);
 }
 $('transcript').addEventListener('input', () => {
   stopDemo(); if (speechActive) pauseSpeech(); speechBase = $('transcript').value;
@@ -182,6 +200,7 @@ $('clear').onclick = resetCanvas;
 $('undo').onclick = () => { if (history.length) { engine.reset(); committed = history.pop(); render(committed); $('render-status').textContent = 'PREVIOUS VISUAL · AWAITING NEW WORDS'; } };
 $('tabs').onclick = event => {
   const button = event.target.closest('[data-type]'); if (!button) return;
+  panX = panY = 0; zoom = 1;
   layout = button.dataset.type;
   document.querySelectorAll('[data-type]').forEach(item => item.classList.toggle('active', item === button));
   render(scene);
@@ -203,6 +222,7 @@ function setConnectionBusy(busy) {
 }
 function openConnection() {
   connectionFocus = document.activeElement;
+  setExamplesOpen(false); $('view-menu').open = false;
   $('config').hidden = false;
   document.body.classList.add('connection-open');
   $('connection-feedback').hidden = true;
@@ -241,7 +261,7 @@ async function connectModel(event) {
     connectionVerified = true;
     connectionController = null;
     engine.reset(); modelError = false; sessionKey = key; $('key').value = ''; model = result.model || selectedModel;
-    $('mode').textContent = 'AI connected · ' + model;
+    $('mode').textContent = 'AI connected · ' + model; document.body.dataset.model = 'connected';
     setConnectionBusy(false); closeConnection();
     $('model-notice').hidden = false; $('model-notice').dataset.state = 'success';
     $('model-message').textContent = 'Connected to ' + model + '. Start listening or type an idea to generate a diagram.';
@@ -278,29 +298,74 @@ $('disconnect').onclick = () => {
   $('model-notice').hidden = serverReady;
   $('model-notice').dataset.state = '';
   $('model-message').textContent = 'Connect a model to interpret free-form speech. Prepared samples remain available.';
-  $('setup-model').textContent = 'Connect model';
+  $('setup-model').textContent = 'Connect model'; document.body.dataset.model = serverReady ? 'connected' : 'missing';
 };
 $('retry').onclick = () => { modelError = false; engine.reset(); updateTranscript(); };
+function setTranscriptOpen(open) {
+  $('transcript-panel').hidden = !open;
+  document.body.classList.toggle('transcript-open', open);
+  $('toggle-transcript').setAttribute('aria-expanded', String(open));
+  $('toggle-transcript').setAttribute('aria-label', open ? 'Close transcript' : 'Open transcript');
+  if (open) { setExamplesOpen(false); $('view-menu').open = false; $('transcript').focus(); }
+}
+function setExamplesOpen(open) {
+  $('examples-panel').hidden = !open;
+  $('toggle-examples').setAttribute('aria-expanded', String(open));
+  if (open) { setTranscriptOpen(false); $('view-menu').open = false; }
+}
+$('toggle-transcript').onclick = () => setTranscriptOpen($('transcript-panel').hidden);
+$('close-transcript').onclick = () => { setTranscriptOpen(false); $('toggle-transcript').focus(); };
+$('type-instead').onclick = () => setTranscriptOpen(true);
+$('toggle-examples').onclick = () => setExamplesOpen($('examples-panel').hidden);
+$('close-examples').onclick = () => setExamplesOpen(false);
 $('present').onclick = () => {
   document.body.classList.toggle('present');
-  $('present').textContent = document.body.classList.contains('present') ? '↙ Exit presentation' : '⛶ Present';
+  $('present').textContent = document.body.classList.contains('present') ? 'Exit focus mode' : 'Focus mode';
+  setTranscriptOpen(false); setExamplesOpen(false); $('view-menu').open = false;
 };
-document.addEventListener('keydown', event => { if (event.key === 'Escape') { document.body.classList.remove('present'); $('present').textContent = '⛶ Present'; } });
+$('exit-presentation').onclick = () => $('present').click();
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    document.body.classList.remove('present'); $('present').textContent = 'Focus mode';
+    setTranscriptOpen(false); setExamplesOpen(false); $('view-menu').open = false;
+  }
+  const editing = ['INPUT', 'TEXTAREA', 'BUTTON', 'SUMMARY'].includes(event.target.tagName) || event.target.isContentEditable;
+  if (editing || !$('config').hidden || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+  if (event.code === 'Space') { event.preventDefault(); if (!$('mic').disabled) $('mic').click(); }
+  if (event.key.toLowerCase() === 't') { event.preventDefault(); setTranscriptOpen($('transcript-panel').hidden); }
+});
 $('zoom-in').onclick = () => { zoom = Math.min(3, zoom * 1.2); view(); };
 $('zoom-out').onclick = () => { zoom = Math.max(.45, zoom / 1.2); view(); };
-$('fit').onclick = () => { zoom = 1; view(); };
+$('fit').onclick = () => { zoom = 1; panX = panY = 0; view(); };
+$('visual').addEventListener('pointerdown', event => {
+  if (event.button !== 0) return;
+  const rect = $('visual').getBoundingClientRect();
+  drag = { x: event.clientX, y: event.clientY, panX, panY, scale: Math.min(rect.width / (fitted.width / zoom), rect.height / (fitted.height / zoom)) };
+  $('visual').setPointerCapture(event.pointerId); $('visual').dataset.dragging = 'true';
+});
+$('visual').addEventListener('pointermove', event => {
+  if (!drag) return;
+  panX = drag.panX - (event.clientX - drag.x) / drag.scale; panY = drag.panY - (event.clientY - drag.y) / drag.scale; view();
+});
+function stopPanning() { drag = null; $('visual').dataset.dragging = 'false'; }
+$('visual').addEventListener('pointerup', stopPanning);
+$('visual').addEventListener('pointercancel', stopPanning);
 $('export').onclick = () => {
   const svg = $('visual').cloneNode(true); svg.setAttribute('xmlns', NS);
   svg.setAttribute('viewBox', `0 0 ${fitted.width} ${fitted.height}`); svg.setAttribute('width', fitted.width); svg.setAttribute('height', fitted.height);
   const data = new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }), url = URL.createObjectURL(data), anchor = document.createElement('a');
   anchor.href = url; anchor.download = 'spoken-canvas.svg'; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
-examples.forEach(example => {
-  const button = document.createElement('button'); button.textContent = example.label + ' ↗'; button.onclick = () => showExample(example); $('examples').append(button);
+examples.forEach((example, index) => {
+  const button = document.createElement('button');
+  const number = document.createElement('span'); number.className = 'example-index'; number.textContent = '0' + (index + 1);
+  const label = document.createElement('span'); label.textContent = example.label;
+  const arrow = svgEl('svg', { class: 'example-arrow arrow-icon', 'aria-hidden': 'true' }); arrow.append(svgEl('use', { href: '#i-arrow' }));
+  button.append(number, label, arrow); button.onclick = () => showExample(example); $('examples').append(button);
 });
 $('demo').onclick = () => { if (demoTimer) stopDemo(); else showExample(examples[0], true); };
 
-function setMic() { $('mic').classList.toggle('listening', listening); $('mic').textContent = listening ? '■ Pause listening' : '● Start listening'; }
+function setMic() { $('mic').classList.toggle('listening', listening); $('mic-label').textContent = listening ? 'Pause listening' : 'Start speaking'; $('mic').setAttribute('aria-pressed', String(listening)); }
 function startRecognition() {
   if (!listening || speechActive) return;
   try { recognition.start(); speechActive = true; }
@@ -309,12 +374,12 @@ function startRecognition() {
 function pauseSpeech() {
   listening = false; restartOnEnd = false; clearTimeout(restarting); setMic();
   if (speechActive) recognition.stop();
-  $('status').textContent = 'Paused. Your transcript and diagram are kept.';
+  $('status').textContent = 'Paused. Pick up where you left off.';
 }
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
 if (Speech) {
   recognition = new Speech(); recognition.continuous = true; recognition.interimResults = true; recognition.lang = 'en-US';
-  recognition.onstart = () => { speechActive = true; sessionFinal = ''; $('status').textContent = 'Listening. Keep speaking naturally; your model will connect the ideas.'; };
+  recognition.onstart = () => { speechActive = true; sessionFinal = ''; $('status').textContent = 'Listening. Keep thinking out loud.'; };
   recognition.onresult = event => {
     if (!listening) return;
     let complete = '', interim = '';
@@ -343,12 +408,12 @@ if (Speech) {
     if (speechActive) restartOnEnd = true; else startRecognition();
   };
 } else {
-  $('mic').disabled = true; $('mic').textContent = 'Speech unavailable';
+  $('mic').disabled = true; $('mic-label').textContent = 'Type your thought';
   $('status').textContent = 'Try Chrome or Edge for microphone input, or type below.';
 }
 render(scene);
 fetch('/api/config').then(response => { if (!response.ok) throw Error(); return response.json(); }).then(config => {
-  serverReady = config.configured; model = config.model; $('model').value = model;
+  serverReady = config.configured; document.body.dataset.model = sessionKey || serverReady ? 'connected' : 'missing'; model = config.model; $('model').value = model;
   $('model').disabled = serverReady || connectionBusy; $('key').disabled = serverReady || connectionBusy;
   if (!sessionKey) $('mode').textContent = serverReady ? 'Server model ready · ' + model : 'Model setup required';
   if (!sampleMode && !sessionKey) {
@@ -358,6 +423,12 @@ fetch('/api/config').then(response => { if (!response.ok) throw Error(); return 
   $('connection-help').textContent = serverReady ? 'A server model is configured. You can use it without entering a key.' : 'Server model access is not configured. An API key connects this session.';
   if (!scene.nodes.length) render(scene);
   if (!sampleMode && $('transcript').value.trim()) updateTranscript();
-}).catch(() => { $('mode').textContent = 'Model service unavailable'; $('model-notice').hidden = false; $('model-message').textContent = 'The model service could not be reached. Reload or try again shortly.'; });
+}).catch(() => { $('mode').textContent = 'Model service unavailable'; document.body.dataset.model = 'error'; $('model-notice').hidden = false; $('model-message').textContent = 'The model service could not be reached. Reload or try again shortly.'; });
 
+let compactViewport = window.innerWidth < 600;
+window.addEventListener?.('resize', () => {
+  const compact = window.innerWidth < 600;
+  if (compact === compactViewport) return;
+  compactViewport = compact; zoom = 1; panX = panY = 0; render(scene);
+});
 $('app-starting').hidden = true;

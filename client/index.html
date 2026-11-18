@@ -1,5 +1,85 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Spoken Canvas — Ideas, as you say them</title><link rel="stylesheet" href="style.css"></head><body>
-<header><a class="brand" href="./"><span class="logo">◈</span> spoken<span>canvas</span></a><span class="session">LIVE WORKSPACE <i></i> <span id="mode">Checking model…</span></span><button id="settings">⚙ Model connection</button></header>
-<div id="app-starting" role="status">Loading app controls…</div><main><aside><div class="eyebrow">THINK OUT LOUD</div><h1>Your ideas.<br>Already visible.</h1><p class="intro">Talk through a system, a concept, or a meeting. Watch the pieces come together.</p><button id="mic" class="mic">● Start listening</button><div id="status" role="status">Ready when you are. Microphone permission required.</div><div class="section-title">LIVE TRANSCRIPT <button id="clear">Clear</button></div><textarea id="transcript" aria-label="Live transcript" placeholder="Speak, or type your idea here…"></textarea><div class="hint">Your connected model interprets the transcript as you speak or type. Browser speech services may process audio remotely. Text is sent to OpenAI for diagrams; this app does not save it.</div><div class="section-title">EXPLORE SAMPLE DIAGRAMS</div><div id="examples"></div><div class="bottom-note"><span>✦</span> From conversation to shared understanding.</div></aside>
-<section class="workspace"><div class="toolbar"><div><span class="dot"></span> <b id="canvas-title">A space for your next idea</b><small id="render-status">LIVE CANVAS</small></div><div class="tools"><button id="undo" aria-label="Previous visual" title="Previous visual">↶</button><button id="present">⛶ Present</button><button id="export">↓ Export SVG</button></div></div><div class="tabs" id="tabs"><button data-type="auto" class="active">✦ Auto</button><button data-type="flow">Flowchart</button><button data-type="architecture">Architecture</button><button data-type="mindmap">Mind map</button><button data-type="cards">Cards</button></div><div class="model-notice" id="model-notice" role="status" hidden><span id="model-message">Connect a model to turn freely spoken ideas into diagrams.</span><div><button id="retry" hidden>Retry</button><button id="setup-model">Connect model</button></div></div><div id="canvas"><svg id="visual" viewBox="0 0 1100 660" role="img" aria-label="Live generated visual"></svg><div class="canvas-caption">SPEAK IT. SEE IT. SHAPE IT.</div><div class="zoom-tools"><button id="zoom-out" aria-label="Zoom out">−</button><button id="fit" title="Fit diagram"><span id="zoom-level">100%</span> · Fit</button><button id="zoom-in" aria-label="Zoom in">+</button></div></div><footer><span id="count">0 components</span><span id="latency">Waiting for an idea</span><span>◈ Component-based rendering</span></footer><div class="meeting"><div><b>A whiteboard that keeps up with the room.</b><p>Speak naturally. The model extracts the key components and relationships, then updates the diagram as the discussion evolves.</p></div><button id="demo">▶ See a sample build</button></div></section></main>
-<div id="config" class="connection-overlay" role="dialog" aria-modal="true" aria-labelledby="connection-title" hidden><form id="connection-form" class="connection-card"><button id="close-connection" type="button" class="close" aria-label="Close model settings">×</button><h2 id="connection-title">Connect your model</h2><p>Connect checks your key and model with a small API request, so you can see immediately whether it works.</p><p id="connection-help" class="hint">Checking server model access…</p><label for="key">OpenAI API key<input id="key" name="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your API key here" aria-describedby="connection-feedback"></label><label for="model">Model<input id="model" value="gpt-4.1-mini" aria-describedby="connection-feedback" required></label><p class="hint">Your session key stays in this tab’s memory and is forwarded securely to OpenAI. It is never saved. API usage is billed to the key’s account.</p><div id="connection-feedback" role="status" aria-live="polite" hidden></div><div class="dialog-actions"><button id="disconnect" type="button">Clear session key</button><button id="connect" type="submit" class="primary">Connect model</button></div></form></div><script defer src="app.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f7f5f0">
+  <title>Spoken — a canvas for thinking out loud</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+    <symbol id="i-transcript" viewBox="0 0 20 20"><path d="M4 5h12M4 10h12M4 15h7"/></symbol>
+    <symbol id="i-more" viewBox="0 0 20 20"><circle cx="4" cy="10" r=".8"/><circle cx="10" cy="10" r=".8"/><circle cx="16" cy="10" r=".8"/></symbol>
+    <symbol id="i-close" viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 20 20"><rect x="7" y="2" width="6" height="10" rx="3"/><path d="M4 9a6 6 0 0 0 12 0M10 15v3M7 18h6"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 20 20"><path d="M4 10h12m-5-5 5 5-5 5"/></symbol>
+  </defs></svg>
+  <header class="site-header">
+    <a class="brand" href="./" aria-label="Spoken Canvas home">spoken<span class="brand-dot">.</span><span class="brand-note">a living canvas</span></a>
+    <div class="session-title"><span id="canvas-title">Untitled thought</span><span id="render-status">READY WHEN YOU ARE</span></div>
+    <nav class="header-actions" aria-label="Canvas controls">
+      <button id="toggle-examples" class="text-control" aria-expanded="false" aria-controls="examples-panel">Examples</button>
+      <button id="toggle-transcript" class="icon-control" aria-label="Open transcript" aria-expanded="false" aria-controls="transcript-panel" title="Transcript · T"><svg><use href="#i-transcript"/></svg></button>
+      <button id="settings" class="model-control" aria-label="Model connection" aria-describedby="mode"><span class="connection-dot"></span><span>Model</span><span id="mode" class="sr-only">Checking model…</span></button>
+      <details id="view-menu" class="view-menu">
+        <summary class="icon-control" aria-label="More canvas tools" title="Canvas tools"><svg><use href="#i-more"/></svg></summary>
+        <div class="menu-content">
+          <span class="menu-label">ARRANGEMENT</span>
+          <div id="tabs" class="layout-options"><button data-type="auto" class="active">Automatic</button><button data-type="flow">Flowchart</button><button data-type="architecture">Architecture</button><button data-type="mindmap">Mind map</button><button data-type="cards">Cards</button></div>
+          <div class="menu-divider"></div>
+          <button id="undo" disabled>Undo last visual</button>
+          <button id="present">Focus mode <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+          <button id="export">Export SVG</button>
+        </div>
+      </details>
+    </nav>
+  </header>
+  <div id="app-starting" role="status">Opening your canvas…</div>
+  <main id="canvas" aria-label="Visual canvas">
+    <svg id="visual" viewBox="0 0 1100 660" role="img" aria-label="Live generated diagram" data-empty="true"></svg>
+    <div id="empty-state" class="empty-state">
+      <div class="thought-mark" aria-hidden="true"><svg viewBox="0 0 110 56"><path d="M8 28h17c10 0 11-18 20-18s10 36 20 36 10-18 20-18h17"/><circle cx="8" cy="28" r="2.5"/><circle cx="102" cy="28" r="2.5"/></svg></div>
+      <h1>Talk it<br><em>into view.</em></h1>
+      <p>A canvas for thinking out loud.</p>
+      <button id="type-instead" class="type-instead">Or start with a few words <svg><use href="#i-arrow"/></svg></button>
+    </div>
+    <div class="zoom-tools" aria-label="Zoom controls"><button id="zoom-out" aria-label="Zoom out">−</button><button id="fit" title="Fit diagram"><span id="zoom-level">100%</span></button><button id="zoom-in" aria-label="Zoom in">+</button></div>
+  </main>
+  <section id="examples-panel" class="examples-panel" aria-label="Sample diagrams" hidden>
+    <div class="panel-heading"><span class="micro-label">A FEW STARTING POINTS</span><button id="close-examples" class="icon-control" aria-label="Close examples"><svg><use href="#i-close"/></svg></button></div>
+    <h2>Borrow a thought.</h2>
+    <div id="examples" class="example-list"></div>
+    <button id="demo" class="demo-control">Watch a thought unfold <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+    <p class="panel-note">Prepared examples. Your own ideas use your connected model.</p>
+  </section>
+  <aside id="transcript-panel" class="transcript-drawer" aria-label="Transcript" hidden>
+    <div class="panel-heading"><span class="micro-label">THE WORDS BEHIND THE PICTURE</span><button id="close-transcript" class="icon-control" aria-label="Close transcript"><svg><use href="#i-close"/></svg></button></div>
+    <h2>Thinking, out loud.</h2>
+    <textarea id="transcript" aria-label="Live transcript" placeholder="Start speaking. Your words will appear here.&#10;&#10;Or type a thought to begin." spellcheck="false"></textarea>
+    <div class="transcript-foot"><span>Private to this tab.*</span><button id="clear" class="text-control">Clear canvas</button></div>
+    <p class="panel-note">*Your connected model receives the transcript. Browser speech services may process audio remotely.</p>
+  </aside>
+  <div class="voice-dock">
+    <div id="model-notice" class="model-notice" role="status" hidden><span id="model-message">Connect your model to begin.</span><button id="retry" class="inline-control" hidden>Retry</button><button id="setup-model" class="inline-control">Connect model <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
+    <div class="voice-row"><button id="mic" class="voice-button" aria-pressed="false" aria-describedby="status"><span class="voice-symbol" aria-hidden="true"><svg><use href="#i-mic"/></svg></span><span id="mic-label">Start speaking</span><kbd>space</kbd></button></div>
+    <p id="status" role="status">Your microphone is off.</p>
+  </div>
+  <footer class="canvas-footer"><span class="folio">S / C <span>01</span></span><span id="count">0 components</span><span id="latency" class="sr-only">Waiting for an idea</span><span class="session-note">A thought, in progress.</span></footer>
+  <button id="exit-presentation" class="exit-presentation">Exit focus <svg class="arrow-icon back-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+  <div id="config" class="connection-overlay" role="dialog" aria-modal="true" aria-labelledby="connection-title" hidden>
+    <form id="connection-form" class="connection-card">
+      <div class="panel-heading"><span class="micro-label">THE CONNECTION</span><button id="close-connection" type="button" class="icon-control" aria-label="Close model settings"><svg><use href="#i-close"/></svg></button></div>
+      <h2 id="connection-title">A mind for<br><em>your canvas.</em></h2>
+      <p class="connection-intro">Connect your model. The canvas takes it from there.</p>
+      <p id="connection-help" class="connection-help">Checking model access…</p>
+      <label for="key">OPENAI API KEY<input id="key" name="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Your session key" aria-describedby="connection-feedback"></label>
+      <label for="model">MODEL<input id="model" value="gpt-4.1-mini" aria-describedby="connection-feedback" required></label>
+      <div id="connection-feedback" role="status" aria-live="polite" hidden></div>
+      <button id="connect" type="submit" class="primary">Connect model <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+      <div class="connection-foot"><button id="disconnect" type="button" class="text-control">Clear session key</button><span>Never saved.</span></div>
+      <p class="panel-note">Your key stays in this tab’s memory and is forwarded securely to OpenAI. Connect makes a small test request. API usage is billed to your key’s account.</p>
+    </form>
+  </div>
+  <script defer src="app.js"></script>
+</body>
+</html>

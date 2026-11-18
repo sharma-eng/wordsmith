@@ -75,10 +75,11 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
   if (!['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed', { status: 405 });
   const file = files[url.pathname];
   if (!file) return new Response('Not found', { status: 404 });
-  return new Response(request.method === 'HEAD' ? null : file.content, { headers: {
+  const payload = file.base64 ? Uint8Array.from(atob(file.base64), char => char.charCodeAt(0)) : file.content;
+  return new Response(request.method === 'HEAD' ? null : payload, { headers: {
     'Content-Type': file.type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
-    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'"
+    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'"
   } });
 }
 

@@ -11,6 +11,10 @@ for (const [name, type] of Object.entries({ 'index.html': 'text/html; charset=ut
   }
   files[name === 'index.html' ? '/' : '/' + name] = { type, content };
 }
+for (const name of fs.readdirSync('client/fonts')) {
+  if (name.endsWith('.woff2')) files['/fonts/' + name] = { type: 'font/woff2', base64: fs.readFileSync('client/fonts/' + name).toString('base64') };
+  else if (name.endsWith('.txt')) files['/fonts/' + name] = { type: 'text/plain; charset=utf-8', content: fs.readFileSync('client/fonts/' + name, 'utf8') };
+}
 let shared = fs.readFileSync('client/scene.mjs', 'utf8').replace(/^export /gm, '');
 let worker = fs.readFileSync('worker/index.mjs', 'utf8').replace(/^import .*?;\n/, '');
 fs.rmSync('dist', { recursive: true, force: true });
