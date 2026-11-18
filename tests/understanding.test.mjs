@@ -45,6 +45,14 @@ test('stable IDs survive harmless model ID changes, while useful edits and techn
   assert.equal(partial.scene.nodes.find(n => n.id === 'db').label, 'Redis');
 });
 
+test('unexpected provider control characters cannot break text or a standalone SVG export', () => {
+  const supplied = { ...scene, title: 'An\u0000idea', nodes: scene.nodes.map(n => ({ ...n, detail: 'Proposed \u0000 Payments above $500' })), edges: scene.edges.map(e => ({ ...e, label: 'Reads\u0001data' })) };
+  const next = readVisualDecision({ action: 'update', scene: supplied, focus_ids: ['db'] }, scene).scene;
+  assert.doesNotMatch(JSON.stringify(next), /\\u000[01]/);
+  assert.match(next.nodes[1].detail, /^Proposed\s+Payments above \$500$/);
+  assert.equal(next.edges[0].label, 'Reads data');
+});
+
 test('quiet and focus responses are epoch guarded and never enter the scene/undo path', async () => {
   const scenes = [], focused = [], states = [], pending = [];
   const engine = new LiveEngine({ generate: () => new Promise(resolve => pending.push(resolve)), onScene: (s, meta) => scenes.push({ s, meta }), onFocus: ids => focused.push(ids), onState: state => states.push(state), schedule: () => 1, cancel() {} });

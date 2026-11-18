@@ -18,25 +18,32 @@ export const sceneSchema = {
   }, required: ['title', 'type', 'nodes', 'edges']
 };
 
+// Provider strings can contain control characters. Keep visible meaning while
+// ensuring both DOM text and standalone SVG exports contain valid XML text.
+function sceneText(value) {
+  return String(value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ');
+}
+
 export function validateScene(value) {
   if (!value || !layouts.includes(value.type) || !Array.isArray(value.nodes) || !Array.isArray(value.edges)) throw Error('The model returned an incomplete diagram. Try again.');
   if (value.nodes.length > 16 || value.edges.length > 32) throw Error('The diagram exceeded the component limit. Ask for a smaller diagram.');
   const seen = new Set();
   const nodes = value.nodes.map(node => {
-    if (!node || typeof node.id !== 'string' || !/^[\w-]{1,80}$/.test(node.id) || seen.has(node.id) || typeof node.label !== 'string' || !node.label.trim()) throw Error('The model returned an invalid component.');
+    if (!node || typeof node.id !== 'string' || !/^[\w-]{1,80}$/.test(node.id) || seen.has(node.id) || typeof node.label !== 'string' || !sceneText(node.label).trim()) throw Error('The model returned an invalid component.');
     seen.add(node.id);
-    return { id: node.id, label: node.label.trim().slice(0, 80), kind: kinds.includes(node.kind) ? node.kind : 'process', detail: String(node.detail || '').slice(0, 200) };
+    return { id: node.id, label: sceneText(node.label).trim().slice(0, 80), kind: kinds.includes(node.kind) ? node.kind : 'process', detail: sceneText(node.detail).slice(0, 200) };
   });
   const edgeIds = new Set();
   const edges = [];
   for (const edge of value.edges) {
     if (!edge || !seen.has(edge.from) || !seen.has(edge.to) || edge.from === edge.to) continue;
-    const id = edge.from + ':' + edge.to + ':' + String(edge.label || '');
+    const label = sceneText(edge.label).slice(0, 40);
+    const id = JSON.stringify([edge.from, edge.to, label]);
     if (edgeIds.has(id)) continue;
     edgeIds.add(id);
-    edges.push({ from: edge.from, to: edge.to, label: String(edge.label || '').slice(0, 40) });
+    edges.push({ from: edge.from, to: edge.to, label });
   }
-  return { title: String(value.title || 'Live diagram').slice(0, 100), type: value.type, nodes, edges };
+  return { title: sceneText(value.title || 'Live diagram').slice(0, 100), type: value.type, nodes, edges };
 }
 
 // Extract only complete JSON objects. Never evaluate model-generated code or SVG.

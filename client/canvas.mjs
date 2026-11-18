@@ -107,7 +107,7 @@ export class CanvasRenderer {
   }
   nodeContent(node, compact) {
     const group = canvasElement('g', { class: 'concept-content' }), color = '#fbfaf6';
-    const proposed = /^Proposed\s*[·:—-]/i.test(node.detail);
+    const proposed = /^Proposed\b/i.test(node.detail);
     const outline = proposed ? { 'stroke-dasharray': '4 3' } : {};
     group.append(canvasElement('title', {}, node.label + (node.detail ? ': ' + node.detail : '')));
     if (node.kind === 'decision') group.append(canvasElement('path', { class: 'node-shell', d: 'M 0 -63 L 113 0 L 0 63 L -113 0 Z', fill: color, stroke: '#c9c3b6', 'stroke-width': 1, ...outline }));
@@ -120,7 +120,7 @@ export class CanvasRenderer {
     const labelLines = canvasLines(node.label, compact ? 18 : node.kind === 'decision' ? 17 : 23);
     const base = (node.kind === 'database' ? 7 : 0) - (labelLines.length - 1) * 7;
     labelLines.forEach((line, i) => group.append(canvasElement('text', { x: 0, y: base + i * 17, 'text-anchor': 'middle', fill: '#312e28', 'font-size': compact ? 20 : 16, 'font-family': node.kind === 'code' ? 'monospace' : 'DM Sans, sans-serif', 'font-weight': 500 }, line)));
-    const detail = proposed ? node.detail.replace(/^Proposed\s*[·:—-]\s*/i, '') : node.detail;
+    const detail = proposed ? node.detail.replace(/^Proposed\b[\s·:—-]*/i, '') : node.detail;
     if (!compact && detail && node.kind !== 'decision') group.append(canvasElement('text', { x: 0, y: 34, 'text-anchor': 'middle', fill: '#8b8376', 'font-size': 10 }, canvasLines(detail, 31, 1)[0]));
     return group;
   }

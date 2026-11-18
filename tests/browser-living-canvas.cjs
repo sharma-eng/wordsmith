@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
 
@@ -12,7 +13,7 @@ const { chromium } = require('playwright');
     { id: 'db', label: 'Postgres', kind: 'database', detail: 'Persistent data' }
   ], edges: [{ from: 'client', to: 'api', label: 'Calls' }, { from: 'api', to: 'db', label: 'Writes' }] };
   const expanded = { ...base, nodes: [...base.nodes,
-    { id: 'queue', label: 'Event queue', kind: 'queue', detail: 'Proposed · If traffic increases' },
+    { id: 'queue', label: 'Event queue', kind: 'queue', detail: 'Proposed \u0000 If traffic increases' },
     { id: 'worker', label: 'Worker', kind: 'code', detail: 'Processes events' }
   ], edges: [...base.edges, { from: 'api', to: 'queue', label: 'Publishes' }, { from: 'queue', to: 'worker', label: 'Consumes' }] };
   try {
@@ -105,6 +106,10 @@ const { chromium } = require('playwright');
     const download = page.waitForEvent('download');
     await page.locator('#view-menu summary').click(); await page.locator('#export').click();
     await (await download).saveAs('/tmp/spoken-living-canvas-export.svg');
+    const exported = fs.readFileSync('/tmp/spoken-living-canvas-export.svg', 'utf8');
+    assert.equal(exported.includes('\u0000'), false);
+    const xmlError = await page.evaluate(xml => new DOMParser().parseFromString(xml, 'image/svg+xml').querySelector('parsererror')?.textContent || null, exported);
+    assert.equal(xmlError, null, 'The exported diagram remains valid XML despite malformed provider text');
     await page.locator('#view-menu summary').click();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(50);
