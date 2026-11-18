@@ -60,7 +60,7 @@
     <p class="panel-note">*Your connected model receives the transcript. Browser speech services may process audio remotely.</p>
   </aside>
   <div class="voice-dock">
-    <div id="model-notice" class="model-notice" role="status" hidden><span id="model-message">Connect your model to begin.</span><button id="retry" class="inline-control" hidden>Retry</button><button id="setup-model" class="inline-control">Connect model <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
+    <div id="model-notice" class="model-notice" role="status" hidden><span id="model-message">No API key is saved for this app yet.</span><button id="retry" class="inline-control" hidden>Retry</button><button id="setup-model" class="inline-control">Save app connection <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
     <div class="voice-row"><button id="mic" class="voice-button" aria-pressed="false" aria-describedby="status"><span class="voice-symbol" aria-hidden="true"><svg><use href="#i-mic"/></svg></span><span id="mic-label">Start speaking</span><kbd>space</kbd></button></div>
     <p id="status" role="status">Your microphone is off.</p>
   </div>
@@ -70,14 +70,14 @@
     <form id="connection-form" class="connection-card">
       <div class="panel-heading"><span class="micro-label">THE CONNECTION</span><button id="close-connection" type="button" class="icon-control" aria-label="Close model settings"><svg><use href="#i-close"/></svg></button></div>
       <h2 id="connection-title">A mind for<br><em>your canvas.</em></h2>
-      <p class="connection-intro">Connect your model. The canvas takes it from there.</p>
+      <p class="connection-intro">One saved connection. All your devices.</p>
       <p id="connection-help" class="connection-help">Checking model access…</p>
       <label for="key">OPENAI API KEY<input id="key" name="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Your API key" aria-describedby="connection-feedback"></label>
       <label for="model">MODEL<input id="model" value="gpt-4.1-mini" aria-describedby="connection-feedback" required></label>
       <div id="connection-feedback" role="status" aria-live="polite" hidden></div>
-      <button id="connect" type="submit" class="primary">Connect model <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
-      <div class="connection-foot"><button id="disconnect" type="button" class="text-control">Clear session key</button><span>Remembered securely.</span></div>
-      <p class="panel-note">Connect once. Your key is encrypted and remembered on this browser between visits, with no key in the page source. You can forget it here anytime. API usage is billed to your key’s account.</p>
+      <button id="connect" type="submit" class="primary">Save app connection <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+      <div class="connection-foot"><button id="disconnect" type="button" class="text-control">Clear session key</button><span>Saved for this app.</span></div>
+      <p class="panel-note">Save your key once for this private app. It is encrypted on the server and works on your other devices. Disconnect app removes that saved connection. API usage is billed to your key’s account.</p>
     </form>
   </div>
   <script defer src="app.js"></script>

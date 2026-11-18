@@ -170,7 +170,7 @@ function resetCanvas() {
   $('transcript').value = ''; history = []; committed = empty(); zoom = 1; render(committed);
   $('latency').textContent = 'Waiting for an idea'; $('render-status').textContent = serverReady || sessionKey ? 'MODEL READY' : 'MODEL SETUP REQUIRED';
   $('model-notice').hidden = Boolean(serverReady || sessionKey); $('model-notice').dataset.state = '';
-  $('model-message').textContent = 'Connect your model to begin.';
+  $('model-message').textContent = 'No API key is saved for this app yet.';
   $('setup-model').textContent = serverReady || sessionKey ? 'Model settings' : 'Connect model';
 }
 function stopDemo() { clearInterval(demoTimer); demoTimer = null; $('demo').textContent = 'Watch a thought unfold'; }
@@ -214,7 +214,7 @@ function connectionFeedback(message, state = 'error') {
 function setConnectionBusy(busy) {
   connectionBusy = busy;
   $('connect').disabled = busy;
-  $('connect').textContent = busy ? 'Checking connection…' : 'Connect model';
+  $('connect').textContent = busy ? 'Checking connection…' : serverReady ? 'Test saved connection' : 'Save app connection';
   $('disconnect').disabled = busy;
   $('key').disabled = busy || serverReady;
   $('model').disabled = busy || serverReady;
@@ -227,8 +227,9 @@ function openConnection() {
   document.body.classList.add('connection-open');
   $('connection-feedback').hidden = true;
   if (sessionKey && !serverReady) $('key').value = sessionKey;
-  $('disconnect').textContent = connectionSource === 'browser' ? 'Forget this browser' : 'Clear session key';
+  $('disconnect').textContent = connectionSource === 'app' ? 'Disconnect app' : connectionSource === 'browser' ? 'Forget this browser' : 'Clear session key';
   $('key').placeholder = serverReady ? 'Saved connection' : 'Your API key';
+  $('connect').textContent = serverReady ? 'Test saved connection' : 'Save app connection';
   (serverReady ? $('connect') : $('key')).focus();
 }
 function closeConnection() {
@@ -266,7 +267,7 @@ async function connectModel(event) {
     $('mode').textContent = 'AI connected · ' + model; document.body.dataset.model = 'connected';
     setConnectionBusy(false); closeConnection();
     $('model-notice').hidden = false; $('model-notice').dataset.state = 'success';
-    $('model-message').textContent = result.remembered ? 'Connected. This browser will remember your model.' : 'Connected to ' + model + '. Start listening or type an idea to generate a diagram.';
+    $('model-message').textContent = result.connectionSource === 'app' ? 'Connected. Saved for this private app on all your devices.' : result.remembered ? 'Connected. This browser will remember your model.' : 'Connected to ' + model + '. Start listening or type an idea to generate a diagram.';
     $('setup-model').textContent = 'Model settings'; $('retry').hidden = true;
     $('render-status').textContent = sampleMode ? 'MODEL CONNECTED · SAMPLE DIAGRAM DISPLAYED' : 'MODEL CONNECTED · READY TO LISTEN';
     if (!sampleMode && $('transcript').value.trim()) updateTranscript(); else if (!scene.nodes.length) render(empty());
@@ -305,7 +306,7 @@ $('disconnect').onclick = async () => {
   modelError = false; sessionKey = ''; $('key').value = ''; closeConnection();
   $('mode').textContent = serverReady ? 'Model remembered · ' + model : 'Model setup required';
   $('model-notice').hidden = serverReady; $('model-notice').dataset.state = '';
-  $('model-message').textContent = 'Connect your model to begin.';
+  $('model-message').textContent = 'No API key is saved for this app yet.';
   $('setup-model').textContent = 'Connect model'; document.body.dataset.model = serverReady ? 'connected' : 'missing';
 };
 $('retry').onclick = () => { modelError = false; engine.reset(); updateTranscript(); };
@@ -428,7 +429,7 @@ fetch('/api/config', { credentials: 'same-origin' }).then(response => { if (!res
     $('render-status').textContent = serverReady ? 'MODEL READY' : 'MODEL SETUP REQUIRED';
     $('model-notice').hidden = serverReady;
   }
-  $('connection-help').textContent = serverReady ? (connectionSource === 'browser' ? 'Your model is remembered on this browser. No key entry needed.' : 'A server model is configured. No key entry needed.') : 'Connect once. This browser will remember your model.';
+  $('connection-help').textContent = serverReady ? (connectionSource === 'app' ? 'Your model is saved for this private app on all your devices.' : connectionSource === 'browser' ? 'Your model is remembered on this browser. No key entry needed.' : 'A server model is configured. No key entry needed.') : 'No API key is saved for this app yet. Save it once below to enable all your devices.';
   if (!scene.nodes.length) render(scene);
   if (!sampleMode && $('transcript').value.trim()) updateTranscript();
 }).catch(() => { $('mode').textContent = 'Model service unavailable'; document.body.dataset.model = 'error'; $('model-notice').hidden = false; $('model-message').textContent = 'The model service could not be reached. Reload or try again shortly.'; });

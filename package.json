@@ -6,6 +6,7 @@
     "build": "node scripts/build.mjs",
     "test": "node --test tests/*.test.mjs",
     "test:browser": "node tests/browser-connect.cjs",
-    "test:remember": "node tests/browser-remember.cjs"
+    "test:remember": "node tests/browser-remember.cjs",
+    "test:app-connection": "node tests/browser-app-connection.cjs"
   }
 }

@@ -1,1 +1,6 @@
-{"project_id":"appgprj_6af5107121d081919c59df27bf8ec91c"}
+{
+  "project_id": "appgprj_6af5107121d081919c59df27bf8ec91c",
+  "d1": {
+    "binding": "DB"
+  }
+}
