@@ -14,8 +14,8 @@ const { chromium } = require('playwright');
     await page.addInitScript(() => {
       window.SpeechRecognition = class {
         constructor() { window.canvasTestSpeech = this; }
-        start() { this.onstart?.(); }
-        stop() { this.onend?.(); }
+        start() { this.starts = (this.starts || 0) + 1; this.onstart?.(); }
+        stop() { this.stops = (this.stops || 0) + 1; this.onend?.(); }
         emit(text) { const result = [{ transcript: text }]; result.isFinal = true; this.onresult({ results: [result] }); }
       };
     });
@@ -55,6 +55,21 @@ const { chromium } = require('playwright');
     await page.waitForFunction(() => document.getElementById('render-status').textContent.startsWith('LIVE ·'));
     await page.waitForTimeout(450);
     assert.ok(sceneRequests.length >= 2, 'Speech schedules a second model update');
+    const beforeMute = await page.locator('#transcript').inputValue(), callsBeforeMute = sceneRequests.length;
+    await page.locator('#mute').click();
+    assert.equal(await page.locator('#mute-label').textContent(), 'Unmute');
+    assert.equal(await page.locator('#mute').getAttribute('aria-pressed'), 'true');
+    assert.match(await page.locator('#status').textContent(), /Microphone muted/);
+    await page.evaluate(() => window.canvasTestSpeech.emit('Words that must never reach the transcript.'));
+    await page.waitForTimeout(450);
+    assert.equal(await page.locator('#transcript').inputValue(), beforeMute); assert.equal(sceneRequests.length, callsBeforeMute);
+    await page.screenshot({ path: '/tmp/spoken-canvas-mute-desktop.png' });
+    await page.locator('#mute').click();
+    assert.equal(await page.locator('#mute-label').textContent(), 'Mute');
+    await page.evaluate(() => window.canvasTestSpeech.emit('A worker sends email.'));
+    await page.waitForFunction(() => document.getElementById('render-status').textContent.startsWith('LIVE ·'));
+    assert.equal(await page.locator('#transcript').inputValue(), beforeMute + ' A worker sends email.');
+    assert.equal(sceneRequests.length, callsBeforeMute + 1);
     await page.locator('#mic').click();
     await page.locator('#clear').click();
     assert.match(await page.locator('#count').textContent(), /0 components/);
@@ -82,6 +97,10 @@ const { chromium } = require('playwright');
     await page.screenshot({ path: '/tmp/spoken-redesign-canvas-mobile.png' });
     await page.locator('#toggle-transcript').click(); await page.locator('#clear').click(); await page.locator('#close-transcript').click();
     await page.screenshot({ path: '/tmp/spoken-redesign-empty-mobile.png' });
+    await page.locator('#mic').click(); await page.locator('#mute').click();
+    assert.equal(await page.locator('#mute').getAttribute('aria-pressed'), 'true');
+    await page.screenshot({ path: '/tmp/spoken-canvas-mute-mobile.png' });
+    await page.locator('#mute').click(); await page.locator('#mic').click();
     await page.locator('#settings').click();
     await page.screenshot({ path: '/tmp/spoken-redesign-settings-mobile.png' });
     await page.locator('#close-connection').click();
@@ -93,6 +112,6 @@ const { chromium } = require('playwright');
     await page.waitForFunction(() => document.getElementById('connection-feedback').textContent.includes('API key was rejected'));
     assert.equal(await page.locator('#config').isVisible(), true);
     assert.deepEqual(errors, []);
-    console.log('PASS real-browser connection confirmation, native timers, typed and spoken diagram updates, clear, samples, and rejected-key feedback. Provider responses were mocked.');
+    console.log('PASS real-browser connection confirmation, native timers, typed and spoken diagrams, mute/unmute without lost context, mobile controls, clear, samples, and rejected-key feedback. Provider responses were mocked.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

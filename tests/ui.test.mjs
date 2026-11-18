@@ -28,7 +28,7 @@ async function fixture(t, fetcher, { bundled = false } = {}) {
   }
   const get = id => elements.get(id) || null;
   let speech;
-  class Speech { constructor() { speech = this; this.starts = 0; } start() { this.starts++; this.onstart?.(); } stop() { this.onend?.(); } }
+  class Speech { constructor() { speech = this; this.starts = 0; this.stops = 0; } start() { this.starts++; this.onstart?.(); } stop() { this.stops++; if (!this.deferEnd) this.end(); } end() { this.onend?.(); } }
   const original = { document: globalThis.document, window: globalThis.window, fetch: globalThis.fetch };
   globalThis.document = { getElementById: get, createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), querySelectorAll: () => [], addEventListener() {}, body: new Element('body'), activeElement: null };
   globalThis.window = { SpeechRecognition: Speech };
@@ -108,4 +108,32 @@ test('app distinguishes samples from inference, streams a scene, and ignores lat
   speech.onresult(result('hello')); speech.onresult(result('hello world')); assert.equal(get('transcript').value, 'The API stores data in Postgres  hello world');
   get('clear').click(); speech.onresult(result('a late final', true));
   assert.equal(get('transcript').value, ''); assert.equal(get('count').textContent, '0 components · 0 connections'); await wait(400); assert.equal(speech.starts, 1); assert.equal(providerCalls, 1);
+});
+
+test('mute blocks late speech, survives a quick unmute, and resumes without duplicating or clearing the discussion', async t => {
+  let sceneCalls = 0;
+  const { get, speech } = await fixture(t, async url => {
+    if (url === '/api/connection') return Response.json({ connected: true, model: 'gpt-4.1-mini' });
+    sceneCalls++;
+    const scene = { title: 'A useful thought', type: 'flow', nodes: [{ id: 'api', label: 'API', kind: 'process', detail: '' }], edges: [] };
+    return new Response(frame({ type: 'response.output_text.delta', delta: JSON.stringify(scene) }) + frame({ type: 'response.completed' }));
+  });
+  get('key').value = 'test-key'; await get('connect').click();
+  const result = text => ({ results: [Object.assign([{ transcript: text }], { isFinal: true })] });
+  get('mic').click(); speech.onresult(result('The API processes a request.')); await wait(410);
+  const transcript = get('transcript').value, visual = [...get('visual').children];
+  assert.equal(sceneCalls, 1); assert.equal(get('mute').disabled, false);
+  speech.deferEnd = true; get('mute').click();
+  assert.equal(speech.stops, 1); assert.equal(get('mute').attributes['aria-pressed'], 'true'); assert.equal(get('mute-label').textContent, 'Unmute'); assert.match(get('status').textContent, /Microphone muted/);
+  speech.onresult(result('Private words while muted'));
+  assert.equal(get('transcript').value, transcript); assert.deepEqual(get('visual').children, visual);
+  get('mute').click(); assert.equal(speech.starts, 1, 'Wait for the previous recognition session to end');
+  speech.onresult(result('A late result from the old session'));
+  assert.equal(get('transcript').value, transcript, 'Rapid unmute cannot admit an old session result');
+  speech.end(); await wait(330); assert.equal(speech.starts, 2); assert.equal(get('mute').attributes['aria-pressed'], 'false');
+  assert.equal(sceneCalls, 1);
+  speech.onresult(result('Then it sends an email.')); await wait(410);
+  assert.equal(get('transcript').value, transcript + ' Then it sends an email.'); assert.equal(sceneCalls, 2);
+  get('mute').click(); get('clear').click();
+  assert.equal(get('transcript').value, ''); assert.equal(get('mute').disabled, true); assert.equal(get('mute').attributes['aria-pressed'], 'false');
 });

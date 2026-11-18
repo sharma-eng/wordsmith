@@ -4,6 +4,8 @@ A private voice-to-visual meeting workspace powered by a streaming OpenAI model.
 
 Use Space to start or pause listening and T to open the transcript when not editing a field. Flow and architecture diagrams arrange vertically on phones; drag to pan, use the zoom controls, or choose Fit to reset the view. Focus mode keeps the voice control available.
 
+The Mute button beside the voice control stops microphone input and becomes Unmute. The canvas and transcript stay in place, and unmuting continues the same discussion. Late recognition results from the muted session are ignored, including during a quick unmute.
+
 ## Architecture
 
 Browser speech recognition produces interim and final transcript updates. The single-request queue coalesces new speech with a maximum wait, allows the current model response to finish, and then processes the latest transcript. A server-side Cloudflare Worker calls the OpenAI Responses API with a strict component schema and `store: false`. Complete components render as the JSON streams. A final validated scene commits the partial scene. Epochs prevent late responses from restoring cleared content or shifting attention to a previous discussion.

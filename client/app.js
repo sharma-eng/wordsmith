@@ -6,7 +6,7 @@ import { LiveEngine, consumeResponses } from './live-engine.mjs';
 const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
 const empty = () => ({ title: 'Untitled thought', type: 'flow', nodes: [], edges: [] });
 let scene = empty(), committed = empty(), layout = 'auto', history = [], sessionKey = '', serverReady = false, connectionSource = 'none', model = 'gpt-4.1-mini';
-let demoTimer = null, listening = false, recognition, speechBase = '', sessionFinal = '', speechActive = false, restarting = null, restartOnEnd = false;
+let demoTimer = null, listening = false, muted = false, acceptingSpeech = false, recognition, speechBase = '', speechActive = false, restarting = null, restartOnEnd = false;
 let modelError = false, connectionBusy = false, connectionAttempt = 0, connectionController = null, connectionFocus = null;
 let sampleMode = false, generationStart = 0, firstComponent = false, fitted = { width: 1100, height: 660 }, zoom = 1;
 let panX = 0, panY = 0, drag = null, interpretedTranscript = '', interpretedLayout = 'auto';
@@ -128,7 +128,7 @@ function updateTranscript() {
 }
 function resetCanvas() {
   interpretedTranscript = ''; interpretedLayout = layout; document.body.dataset.thinking = 'false';
-  stopDemo(); pauseSpeech(); engine.reset(); sampleMode = false; speechBase = ''; sessionFinal = '';
+  stopDemo(); pauseSpeech(); engine.reset(); sampleMode = false; speechBase = '';
   $('transcript').value = ''; history = []; committed = empty(); zoom = 1; render(committed);
   $('latency').textContent = 'Waiting for an idea'; $('render-status').textContent = serverReady || sessionKey ? 'MODEL READY' : 'MODEL SETUP REQUIRED';
   $('model-notice').hidden = Boolean(serverReady || sessionKey); $('model-notice').dataset.state = '';
@@ -154,7 +154,7 @@ function showExample(example, animate = false) {
   $('demo').textContent = 'Stop sample —'; tick(); demoTimer = setInterval(tick, 550);
 }
 $('transcript').addEventListener('input', () => {
-  stopDemo(); if (speechActive) pauseSpeech(); speechBase = $('transcript').value;
+  stopDemo(); if (speechActive && listening) pauseSpeech(); speechBase = $('transcript').value;
   // A manual rewrite invalidates any response for the replaced discussion.
   if (engine.active && !$('transcript').value.startsWith(engine.active.text)) engine.reset();
   updateTranscript();
@@ -338,48 +338,69 @@ examples.forEach((example, index) => {
 });
 $('demo').onclick = () => { if (demoTimer) stopDemo(); else showExample(examples[0], true); };
 
-function setMic() { document.body.classList.toggle('is-listening', listening); $('mic').classList.toggle('listening', listening); $('mic-label').textContent = listening ? 'Pause listening' : 'Start speaking'; $('mic').setAttribute('aria-pressed', String(listening)); }
+function setMic() {
+  document.body.classList.toggle('is-listening', listening);
+  $('mic').classList.toggle('listening', listening);
+  $('mic').classList.toggle('muted', muted);
+  $('mic-label').textContent = listening ? 'Pause listening' : muted ? 'Resume speaking' : 'Start speaking';
+  $('mic').setAttribute('aria-pressed', String(listening));
+  $('mic-icon').setAttribute('href', muted ? '#i-mic-off' : '#i-mic');
+  $('mute').disabled = !listening && !muted;
+  $('mute').setAttribute('aria-pressed', String(muted));
+  $('mute').title = muted ? 'Unmute microphone' : listening ? 'Mute microphone' : 'Start speaking to enable mute';
+  $('mute-label').textContent = muted ? 'Unmute' : 'Mute';
+}
 function startRecognition() {
   if (!listening || speechActive) return;
   try { recognition.start(); speechActive = true; }
-  catch { listening = false; speechActive = false; setMic(); $('status').textContent = 'Recognition stopped. Press Start to resume.'; }
+  catch { listening = false; acceptingSpeech = false; speechActive = false; setMic(); $('status').textContent = 'Recognition stopped. Press Start to resume.'; }
 }
-function pauseSpeech() {
-  listening = false; restartOnEnd = false; clearTimeout(restarting); setMic();
-  if (speechActive) recognition.stop();
-  $('status').textContent = 'Paused. Pick up where you left off.';
+function pauseSpeech(mute = false) {
+  listening = false; muted = mute; acceptingSpeech = false; restartOnEnd = false; clearTimeout(restarting); setMic();
+  if (speechActive) { try { recognition.stop(); } catch { speechActive = false; } }
+  $('status').textContent = muted ? 'Microphone muted. Your canvas stays here.' : 'Paused. Pick up where you left off.';
+}
+function resumeSpeech() {
+  stopDemo();
+  if (sampleMode) { engine.reset(); interpretedTranscript = ''; sampleMode = false; $('transcript').value = ''; committed = empty(); render(committed); }
+  if (!speechActive) speechBase = $('transcript').value;
+  muted = false; listening = true; setMic();
+  if (speechActive) { restartOnEnd = true; $('status').textContent = 'Resuming microphone…'; }
+  else startRecognition();
 }
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
 if (Speech) {
   recognition = new Speech(); recognition.continuous = true; recognition.interimResults = true; recognition.lang = 'en-US';
-  recognition.onstart = () => { speechActive = true; sessionFinal = ''; $('status').textContent = 'Listening. Keep thinking out loud.'; };
+  recognition.onstart = () => {
+    speechActive = true;
+    if (!listening) { acceptingSpeech = false; try { recognition.stop(); } catch { speechActive = false; } return; }
+    acceptingSpeech = true; $('status').textContent = 'Listening. Keep thinking out loud.';
+  };
   recognition.onresult = event => {
-    if (!listening) return;
+    if (!listening || !acceptingSpeech) return;
     let complete = '', interim = '';
     for (let i = 0; i < event.results.length; i++) {
       if (event.results[i].isFinal) complete += event.results[i][0].transcript + ' ';
       else interim += event.results[i][0].transcript;
     }
-    sessionFinal = complete;
     $('transcript').value = (speechBase + ' ' + complete + ' ' + interim).trim();
     updateTranscript();
   };
   recognition.onerror = event => {
-    if (['not-allowed', 'service-not-allowed', 'audio-capture', 'network'].includes(event.error)) { listening = false; restartOnEnd = false; setMic(); }
+    if (muted || (!listening && event.error === 'aborted')) return;
+    if (['not-allowed', 'service-not-allowed', 'audio-capture', 'network'].includes(event.error)) { listening = false; acceptingSpeech = false; restartOnEnd = false; setMic(); }
     $('status').textContent = event.error === 'not-allowed' ? 'Microphone access was denied. Allow it in browser settings, or type below.' : 'Speech recognition: ' + event.error + '. You can type below.';
   };
   recognition.onend = () => {
-    speechActive = false;
-    speechBase = (speechBase + ' ' + sessionFinal).trim(); sessionFinal = '';
+    speechActive = false; acceptingSpeech = false;
+    speechBase = $('transcript').value.trim();
     if (listening || restartOnEnd) { restartOnEnd = false; restarting = setTimeout(startRecognition, 300); }
   };
   $('mic').onclick = () => {
-    stopDemo();
     if (listening) { pauseSpeech(); return; }
-    if (sampleMode) { engine.reset(); interpretedTranscript = ''; sampleMode = false; $('transcript').value = ''; committed = empty(); render(committed); }
-    speechBase = $('transcript').value; listening = true; setMic();
-    if (speechActive) restartOnEnd = true; else startRecognition();
+    resumeSpeech();
   };
+  $('mute').onclick = () => { if (muted) resumeSpeech(); else if (listening) pauseSpeech(true); };
 } else {
   $('mic').disabled = true; $('mic-label').textContent = 'Type your thought';
   $('status').textContent = 'Try Chrome or Edge for microphone input, or type below.';

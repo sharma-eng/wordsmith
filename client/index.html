@@ -12,6 +12,7 @@
     <symbol id="i-more" viewBox="0 0 20 20"><circle cx="4" cy="10" r=".8"/><circle cx="10" cy="10" r=".8"/><circle cx="16" cy="10" r=".8"/></symbol>
     <symbol id="i-close" viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></symbol>
     <symbol id="i-mic" viewBox="0 0 20 20"><rect x="7" y="2" width="6" height="10" rx="3"/><path d="M4 9a6 6 0 0 0 12 0M10 15v3M7 18h6"/></symbol>
+    <symbol id="i-mic-off" viewBox="0 0 20 20"><path d="m3 3 14 14M7 7v2a3 3 0 0 0 5 2M7.4 3.5A3 3 0 0 1 13 5v2M4 9a6 6 0 0 0 10 4.5M16 9a6 6 0 0 1-.4 2M10 15v3M7 18h6"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 20 20"><path d="M4 10h12m-5-5 5 5-5 5"/></symbol>
   </defs></svg>
   <header class="site-header">
@@ -61,7 +62,10 @@
   </aside>
   <div class="voice-dock">
     <div id="model-notice" class="model-notice" role="status" hidden><span id="model-message">No API key is saved for this app yet.</span><button id="retry" class="inline-control" hidden>Retry</button><button id="setup-model" class="inline-control">Save app connection <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
-    <div class="voice-row"><button id="mic" class="voice-button" aria-pressed="false" aria-describedby="status"><span class="voice-symbol" aria-hidden="true"><svg><use href="#i-mic"/></svg></span><span id="mic-label">Start speaking</span><kbd>space</kbd></button></div>
+    <div class="voice-row">
+      <button id="mic" class="voice-button" aria-pressed="false" aria-describedby="status"><span class="voice-symbol" aria-hidden="true"><svg><use id="mic-icon" href="#i-mic"/></svg></span><span id="mic-label">Start speaking</span><kbd>space</kbd></button>
+      <button id="mute" class="mute-button" aria-pressed="false" aria-describedby="status" title="Start speaking to enable mute" disabled><svg aria-hidden="true"><use href="#i-mic-off"/></svg><span id="mute-label">Mute</span></button>
+    </div>
     <p id="status" role="status">Your microphone is off.</p>
   </div>
   <footer class="canvas-footer"><span class="folio">S / C <span>01</span></span><span id="count">0 components</span><span id="latency" class="sr-only">Waiting for an idea</span><span class="session-note">A thought, in progress.</span></footer>
