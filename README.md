@@ -16,7 +16,11 @@ The SVG renderer keeps keyed components and connections between updates. New con
 
 The live path has no regex parser or automatic fake visual fallback. Sample diagrams are explicitly labeled prepared examples. No configured model returns an actionable setup state.
 
-Components: actor, process, database, queue, decision, note, code. Layouts: flow, architecture, mind map, cards. Includes labeled graph edges, presentation mode, zoom, undo, and SVG export.
+The current generation protocol lets the model compose a visual explanation using seven forms: flow, architecture, mind map, cards, timeline, comparison, and layers. Boundaries and alternatives become labeled regions. People, services, stored data, queues, decisions, coding patterns, ideas, milestones, metrics, and direct quotes have distinct rendering. Semantic color, icons, emphasis, and explicit proposed/blocked/open states convey meaning. Metrics use only spoken numbers; percentages between 0 and 100 also draw an exact proportion ring. No charts, scores, dates, or progress are invented to decorate a scene.
+
+The Follow control gently frames the concepts named by the model's focus IDs. It keeps long scenes readable on phones and moves with the developing explanation. Panning or zooming takes precedence; Fit shows the entire composition, and Follow resumes attention tracking. Reduced-motion preferences settle both layout and camera immediately. Prepared examples include layers, a four-stage roadmap, and a comparison with real sample numbers and an explicitly supplied quote. They use the same renderer as the live path and remain labeled samples.
+
+Protocol 2 uses a strict, bounded schema with up to 16 nodes, 32 edges and four groups. It renders complete components progressively and uses a single model call per meaningful transcript update. Protocol 1 and the original plain scene protocol remain available for older tabs. The richer contract and validation live in client/rich-scene.mjs, reusable SVG components in client/visual-components.mjs, and camera interpolation in client/camera.mjs. No model-generated HTML, JavaScript or SVG is executed.
 
 ## Model access
 
@@ -50,3 +54,5 @@ API documentation: https://developers.openai.com/api/docs/guides/structured-outp
 Run `npm run test:app-connection` for the independent desktop/phone regression against the real SQLite-backed credential handler and mocked provider.
 
 Run `npm run test:living-canvas` for the Chromium regression covering persistent DOM identity, animated entrances and layout, local filler skipping, semantic holds, focus, corrections, reduced motion, mobile attention, undo, and static SVG export.
+
+Run `npm run test:rich-canvas` for rich protocol and actual DOM rendering checks: composition changes, groups, metrics, quotes, proportion rings, timelines, camera interpolation, readable phone focus, manual pan/fit precedence, semantic hold, state badges, and standalone SVG export. Unit checks also cover layout bounds and separation in all seven forms.

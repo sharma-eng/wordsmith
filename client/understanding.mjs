@@ -1,4 +1,5 @@
 import { sceneSchema, validateScene, partialScene } from './scene.mjs';
+import { richSceneSchema, validateRichScene, partialRichScene } from './rich-scene.mjs';
 
 // A quiet canvas is a valid model response. References can direct attention
 // without producing a replacement diagram or a new undo entry.
@@ -10,6 +11,7 @@ export const visualDecisionSchema = {
     scene: { anyOf: [sceneSchema, { type: 'null' }] }
   }, required: ['action', 'focus_ids', 'scene']
 };
+export const richDecisionSchema = { ...visualDecisionSchema, properties: { ...visualDecisionSchema.properties, scene: { anyOf: [richSceneSchema, { type: 'null' }] } } };
 
 export function speechChange(previous, current) {
   if (previous === current) return null;
@@ -33,7 +35,8 @@ export function sameScene(a, b) {
   if (!a || !b) return false;
   const signature = value => JSON.stringify({
     title: semanticText(value.title), type: value.type, anchor: value.type === 'mindmap' ? value.nodes[0]?.id : null,
-    nodes: value.nodes.map(n => [n.id, semanticText(n.label), n.kind, semanticText(n.detail)]).sort((x, y) => x[0].localeCompare(y[0])),
+    groups: value.groups, sequence: value.type === 'timeline' ? value.nodes.map(n => n.id) : null,
+    nodes: value.nodes.map(n => [n.id, semanticText(n.label), n.kind, semanticText(n.detail), n.group, n.icon, n.tone, n.state, n.value, n.emphasis]).sort((x, y) => x[0].localeCompare(y[0])),
     edges: value.edges.map(e => [e.from, e.to, semanticText(e.label)]).sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)))
   });
   return signature(a) === signature(b);
@@ -43,7 +46,8 @@ export function readVisualDecision(value, previous) {
   // Old deployments/tabs used plain scenes. Keep that format compatible.
   const action = value?.action || 'update';
   if (!['update', 'focus', 'hold'].includes(action)) throw Error('The model returned an invalid visual update.');
-  let next = action === 'update' ? validateScene(value.action ? value.scene : value) : previous;
+  const supplied = value?.action ? value.scene : value;
+  let next = action === 'update' ? (Array.isArray(supplied?.groups) ? validateRichScene(supplied) : validateScene(supplied)) : previous;
   const remap = new Map(), occupied = new Set();
   // Preserve a component even if a model changes only its ID. Never guess
   // between two equally named concepts or overwrite another component's ID.
@@ -69,7 +73,7 @@ export function partialVisualDecision(text, previous) {
   if (action && action !== 'update') return null;
   // An envelope must announce update before it may paint anything.
   if (!action && !/^\s*\{\s*"title"\s*:/.test(text)) return null;
-  const next = partialScene(text, previous);
+  const next = /"groups"\s*:\s*\[/.test(text) ? partialRichScene(text, previous) : partialScene(text, previous);
   if (!next || sameScene(next, previous)) return null;
   return { action: 'update', scene: next, focusIds: [] };
 }

@@ -1,6 +1,8 @@
 import { validateScene } from './scene.mjs';
 import { speechChange, onlyVocalFillers, readVisualDecision, partialVisualDecision, sameScene } from './understanding.mjs';
 import { CanvasRenderer } from './canvas.mjs';
+import { upgradeScene, validateRichScene } from './rich-scene.mjs';
+import { CanvasCamera } from './camera.mjs';
 import { LiveEngine, consumeResponses } from './live-engine.mjs';
 
 const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
@@ -9,7 +11,7 @@ let scene = empty(), committed = empty(), layout = 'auto', history = [], session
 let demoTimer = null, listening = false, muted = false, acceptingSpeech = false, recognition, speechBase = '', speechActive = false, restarting = null, restartOnEnd = false;
 let modelError = false, connectionBusy = false, connectionAttempt = 0, connectionController = null, connectionFocus = null;
 let sampleMode = false, generationStart = 0, firstComponent = false, fitted = { width: 1100, height: 660 }, zoom = 1;
-let panX = 0, panY = 0, drag = null, interpretedTranscript = '', interpretedLayout = 'auto';
+let panX = 0, panY = 0, drag = null, interpretedTranscript = '', interpretedLayout = 'auto', cameraFollowing = true, manualFrame = null;
 
 const examples = [
   { label: 'System architecture', text: 'We have a frontend that calls an API. The API writes to Postgres and publishes events to a queue. A worker consumes the queue and sends emails.', scene: { title: 'An event-driven application', type: 'architecture', nodes: [
@@ -28,22 +30,81 @@ const examples = [
   ], edges: [ { from: 'idea', to: 'prototype', label: 'Explore' }, { from: 'prototype', to: 'test', label: 'Validate' }, { from: 'test', to: 'decision', label: 'Feedback' }, { from: 'decision', to: 'launch', label: 'Yes' }, { from: 'decision', to: 'prototype', label: 'No · improve' } ] } }
 ];
 
+// Prepared compositions use the same vocabulary and renderer as the live model.
+examples[0].scene.type = 'layers';
+examples[0].scene.groups = [{ id: 'requests', label: 'The request path' }, { id: 'background', label: 'Work in the background' }];
+examples[0].scene.nodes = examples[0].scene.nodes.map(node => ({ ...node,
+  kind: node.id === 'frontend' ? 'process' : node.kind,
+  group: ['frontend', 'api', 'postgres'].includes(node.id) ? 'requests' : 'background',
+  icon: ({ frontend: 'app', api: 'shield', postgres: 'database', queue: 'queue', worker: 'code', email: 'cloud' })[node.id],
+  tone: ['queue', 'worker', 'email'].includes(node.id) ? 'positive' : 'accent', emphasis: node.id === 'api' ? 'hero' : 'normal'
+}));
+examples[1].scene.nodes = examples[1].scene.nodes.map((node, index) => ({ ...node, tone: index ? (index % 2 ? 'accent' : 'positive') : 'accent', emphasis: index ? 'normal' : 'hero' }));
+examples[2].scene.nodes = examples[2].scene.nodes.map(node => ({ ...node, tone: node.kind === 'decision' ? 'caution' : node.id === 'launch' ? 'positive' : 'accent', emphasis: node.kind === 'decision' ? 'hero' : 'normal' }));
+examples.forEach(example => { example.scene = upgradeScene(example.scene); });
+examples.push({ label: 'A launch in four chapters', text: 'In week one we research the problem. In week two we make a prototype. In week three we test it with people. In week four we launch.', scene: upgradeScene({
+  title: 'From a question to a launch', type: 'timeline', groups: [],
+  nodes: [
+    { id: 'research', label: 'Understand the problem', kind: 'milestone', detail: 'Week 1 · Research', icon: 'idea', tone: 'accent' },
+    { id: 'prototype', label: 'Make it tangible', kind: 'milestone', detail: 'Week 2 · Prototype', icon: 'code', tone: 'accent' },
+    { id: 'test', label: 'Learn from people', kind: 'milestone', detail: 'Week 3 · User testing', icon: 'person', tone: 'caution' },
+    { id: 'launch', label: 'Put it in the world', kind: 'milestone', detail: 'Week 4 · Launch', icon: 'target', tone: 'positive' }
+  ], edges: [{ from: 'research', to: 'prototype', label: 'Shape' }, { from: 'prototype', to: 'test', label: 'Validate' }, { from: 'test', to: 'launch', label: 'Release' }]
+}) });
+examples.push({ label: 'Two approaches, one decision', text: 'We are comparing synchronous and queued work. Synchronous work gives immediate feedback but a slow request blocks the user. The current latency is 80 milliseconds. A queue isolates failures and lets workers scale, but results arrive later. The team said: keep the simple path simple.', scene: upgradeScene({
+  title: 'Immediate feedback, or room to grow?', type: 'comparison', groups: [{ id: 'sync', label: 'Keep it synchronous' }, { id: 'async', label: 'Put it on a queue' }],
+  nodes: [
+    { id: 'feedback', label: 'Immediate feedback', kind: 'process', detail: 'Results in the same request', group: 'sync', icon: 'app', tone: 'positive', emphasis: 'hero' },
+    { id: 'latency', label: 'Current latency', kind: 'metric', value: '80 ms', detail: 'Measured in the current path', group: 'sync', icon: 'clock', tone: 'accent' },
+    { id: 'blocking', label: 'Slow work blocks people', kind: 'note', detail: 'The user waits for completion', group: 'sync', icon: 'person', tone: 'caution' },
+    { id: 'isolation', label: 'Failures stay isolated', kind: 'process', detail: 'Workers can scale independently', group: 'async', icon: 'shield', tone: 'positive', emphasis: 'hero' },
+    { id: 'eventual', label: 'Results arrive later', kind: 'note', detail: 'Delayed feedback is a tradeoff', group: 'async', icon: 'clock', tone: 'caution' },
+    { id: 'principle', label: 'A principle to keep', kind: 'quote', detail: 'Keep the simple path simple.', group: 'async', icon: 'idea', tone: 'accent' }
+  ], edges: []
+}) });
+
 function svgEl(tag, attrs = {}, text) {
   const element = document.createElementNS(NS, tag);
   for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, String(value));
   if (text !== undefined) element.textContent = text;
   return element;
 }
+const camera = new CanvasCamera($('visual'));
 function view() {
-  const width = fitted.width / zoom, height = fitted.height / zoom;
-  $('visual').setAttribute('viewBox', `${(fitted.width - width) / 2 + panX} ${(fitted.height - height) / 2 + panY} ${width} ${height}`);
+  $('follow').setAttribute('aria-pressed', String(cameraFollowing));
   $('zoom-level').textContent = Math.round(zoom * 100) + '%';
+  const rich = Array.isArray(scene.groups), rect = $('visual').getBoundingClientRect?.();
+  if (rich && cameraFollowing && scene.nodes.length && rect?.width > 0 && rect.height > 0) {
+    let records = canvas.focusIds.map(id => canvas.nodes.get(id)).filter(Boolean);
+    if (!records.length) records = [...canvas.nodes.values()];
+    if (records.length) {
+      const left = Math.min(...records.map(r => r.point.x - (r.size?.width || 270) / 2));
+      const right = Math.max(...records.map(r => r.point.x + (r.size?.width || 270) / 2));
+      const top = Math.min(...records.map(r => r.point.y - (r.size?.height || 132) / 2));
+      const bottom = Math.max(...records.map(r => r.point.y + (r.size?.height || 132) / 2));
+      const aspect = rect.height / rect.width, baseWidth = window.innerWidth < 600 ? Math.min(440, fitted.width) : Math.min(fitted.width, 1500, Math.max(1000, rect.width * 1.1));
+      const width = Math.max(baseWidth, right - left + 110, (bottom - top + 180) / aspect), height = width * aspect;
+      const cx = width >= fitted.width ? fitted.width / 2 : Math.max(width / 2, Math.min(fitted.width - width / 2, (left + right) / 2));
+      const cy = height >= fitted.height ? fitted.height / 2 : Math.max(height / 2, Math.min(fitted.height - height / 2, (top + bottom) / 2));
+      camera.setBounds({ x: cx - width / 2, y: cy - height / 2, width, height }, canvas.moving);
+      return;
+    }
+  }
+  const base = manualFrame || { x: 0, y: 0, width: fitted.width, height: fitted.height };
+  const width = base.width / zoom, height = base.height / zoom;
+  camera.setBounds({ x: base.x + (base.width - width) / 2 + panX, y: base.y + (base.height - height) / 2 + panY, width, height });
 }
+function stopFollowing() {
+  if (!cameraFollowing) return;
+  manualFrame = { ...camera.current }; cameraFollowing = false; zoom = 1; panX = panY = 0;
+}
+
 const canvas = new CanvasRenderer($('visual'), size => { fitted = size; view(); });
 function render(next, { remember = false, focusIds = [], partial = false } = {}) {
   if (remember && !sameScene(next, committed)) { history.push(committed); history = history.slice(-30); committed = next; }
   const unchanged = sameScene(next, scene);
   scene = next;
+  document.body.dataset.rich = String(Array.isArray(next.groups));
   document.body.classList.toggle('has-scene', next.nodes.length > 0);
   $('empty-state').hidden = next.nodes.length > 0;
   $('visual').setAttribute('data-empty', String(!next.nodes.length));
@@ -54,7 +115,7 @@ function render(next, { remember = false, focusIds = [], partial = false } = {})
   const effectiveLayout = layout === 'auto' ? next.type : layout;
   const compact = typeof window.innerWidth === 'number' && window.innerWidth < 600;
   if (unchanged && canvas.scene && canvas.layout === effectiveLayout && canvas.compact === compact) {
-    if (focusIds.length) canvas.focus(focusIds);
+    if (focusIds.length) { canvas.focus(focusIds); view(); }
     return;
   }
   canvas.layout = effectiveLayout;
@@ -83,7 +144,7 @@ const engine = new LiveEngine({
     if (!firstComponent && next.nodes.length) { firstComponent = true; $('latency').textContent = ((performance.now() - generationStart) / 1000).toFixed(1) + ' s to first component'; }
     if (!meta.partial) $('latency').textContent += ' · updated';
   },
-  onFocus(ids) { canvas.focus(ids); }
+  onFocus(ids) { canvas.focus(ids); view(); }
 });
 
 async function generateScene(transcript, signal, onPartial) {
@@ -97,7 +158,7 @@ async function generateScene(transcript, signal, onPartial) {
   }
   const response = await fetch('/api/scene', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
     transcript, previous: prior, layout: requestedLayout, sessionKey, model,
-    visualProtocol: 1, changeStart: change?.start ?? transcript.length, changeType: layoutChanged ? 'presentation' : change.type
+    visualProtocol: 2, changeStart: change?.start ?? transcript.length, changeType: layoutChanged ? 'presentation' : change.type
   }) });
   if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.error || 'Could not connect to the model. Try again.'); }
   let previousSignature = '';
@@ -127,6 +188,7 @@ function updateTranscript() {
   engine.submit($('transcript').value);
 }
 function resetCanvas() {
+  cameraFollowing = true; manualFrame = null;
   interpretedTranscript = ''; interpretedLayout = layout; document.body.dataset.thinking = 'false';
   stopDemo(); pauseSpeech(); engine.reset(); sampleMode = false; speechBase = '';
   $('transcript').value = ''; history = []; committed = empty(); zoom = 1; render(committed);
@@ -137,6 +199,7 @@ function resetCanvas() {
 }
 function stopDemo() { clearInterval(demoTimer); demoTimer = null; $('demo').textContent = 'Watch a thought unfold'; }
 function showExample(example, animate = false) {
+  cameraFollowing = window.innerWidth < 600; manualFrame = null;
   interpretedTranscript = ''; document.body.dataset.thinking = 'false';
   setExamplesOpen(false); panX = panY = 0;
   stopDemo(); pauseSpeech(); engine.reset(); sampleMode = true; zoom = 1;
@@ -144,12 +207,12 @@ function showExample(example, animate = false) {
   $('render-status').textContent = 'SAMPLE DIAGRAM · NOT LIVE AI'; $('latency').textContent = 'Sample component library';
   $('model-notice').hidden = false; $('model-message').textContent = serverReady || sessionKey ? 'Prepared example. Start speaking to make it your own.' : 'Prepared example. Connect a model to explore your own idea.';
   $('retry').hidden = true;
-  if (!animate) { render(validateScene(example.scene), { remember: true }); return; }
+  if (!animate) { render(Array.isArray(example.scene.groups) ? validateRichScene(example.scene) : validateScene(example.scene), { remember: true, focusIds: [example.scene.nodes.find(node => node.emphasis === 'hero')?.id || example.scene.nodes[0]?.id].filter(Boolean) }); return; }
   let count = 1;
   function tick() {
     const nodes = example.scene.nodes.slice(0, count), ids = new Set(nodes.map(n => n.id));
-    render(validateScene({ ...example.scene, nodes, edges: example.scene.edges.filter(e => ids.has(e.from) && ids.has(e.to)) }));
-    if (count++ >= example.scene.nodes.length) { stopDemo(); render(validateScene(example.scene), { remember: true }); }
+    render((Array.isArray(example.scene.groups) ? validateRichScene : validateScene)({ ...example.scene, nodes, edges: example.scene.edges.filter(e => ids.has(e.from) && ids.has(e.to)) }));
+    if (count++ >= example.scene.nodes.length) { stopDemo(); render(Array.isArray(example.scene.groups) ? validateRichScene(example.scene) : validateScene(example.scene), { remember: true }); }
   }
   $('demo').textContent = 'Stop sample —'; tick(); demoTimer = setInterval(tick, 550);
 }
@@ -163,7 +226,7 @@ $('clear').onclick = resetCanvas;
 $('undo').onclick = () => { if (history.length) { engine.reset(); committed = history.pop(); render(committed); $('render-status').textContent = 'PREVIOUS VISUAL · AWAITING NEW WORDS'; } };
 $('tabs').onclick = event => {
   const button = event.target.closest('[data-type]'); if (!button) return;
-  panX = panY = 0; zoom = 1;
+  panX = panY = 0; zoom = 1; manualFrame = null; cameraFollowing = false;
   layout = button.dataset.type;
   document.querySelectorAll('[data-type]').forEach(item => item.classList.toggle('active', item === button));
   render(scene);
@@ -279,6 +342,7 @@ function setTranscriptOpen(open) {
   $('toggle-transcript').setAttribute('aria-expanded', String(open));
   $('toggle-transcript').setAttribute('aria-label', open ? 'Close transcript' : 'Open transcript');
   if (open) { setExamplesOpen(false); $('view-menu').open = false; $('transcript').focus(); }
+  view();
 }
 function setExamplesOpen(open) {
   $('examples-panel').hidden = !open;
@@ -293,7 +357,7 @@ $('close-examples').onclick = () => setExamplesOpen(false);
 $('present').onclick = () => {
   document.body.classList.toggle('present');
   $('present').textContent = document.body.classList.contains('present') ? 'Exit focus mode' : 'Focus mode';
-  setTranscriptOpen(false); setExamplesOpen(false); $('view-menu').open = false;
+  setTranscriptOpen(false); setExamplesOpen(false); $('view-menu').open = false; view();
 };
 $('exit-presentation').onclick = () => $('present').click();
 document.addEventListener('keydown', event => {
@@ -306,13 +370,18 @@ document.addEventListener('keydown', event => {
   if (event.code === 'Space') { event.preventDefault(); if (!$('mic').disabled) $('mic').click(); }
   if (event.key.toLowerCase() === 't') { event.preventDefault(); setTranscriptOpen($('transcript-panel').hidden); }
 });
-$('zoom-in').onclick = () => { zoom = Math.min(3, zoom * 1.2); view(); };
-$('zoom-out').onclick = () => { zoom = Math.max(.45, zoom / 1.2); view(); };
-$('fit').onclick = () => { zoom = 1; panX = panY = 0; view(); };
+$('zoom-in').onclick = () => { stopFollowing(); zoom = Math.min(3, zoom * 1.2); view(); };
+$('zoom-out').onclick = () => { stopFollowing(); zoom = Math.max(.45, zoom / 1.2); view(); };
+$('fit').onclick = () => { cameraFollowing = false; manualFrame = null; zoom = 1; panX = panY = 0; view(); };
+$('follow').onclick = () => {
+  if (cameraFollowing) stopFollowing(); else { cameraFollowing = true; manualFrame = null; zoom = 1; panX = panY = 0; }
+  view();
+};
 $('visual').addEventListener('pointerdown', event => {
   if (event.button !== 0) return;
+  stopFollowing(); view();
   const rect = $('visual').getBoundingClientRect();
-  drag = { x: event.clientX, y: event.clientY, panX, panY, scale: Math.min(rect.width / (fitted.width / zoom), rect.height / (fitted.height / zoom)) };
+  drag = { x: event.clientX, y: event.clientY, panX, panY, scale: Math.min(rect.width / camera.current.width, rect.height / camera.current.height) };
   $('visual').setPointerCapture(event.pointerId); $('visual').dataset.dragging = 'true';
 });
 $('visual').addEventListener('pointermove', event => {
@@ -362,7 +431,7 @@ function pauseSpeech(mute = false) {
 }
 function resumeSpeech() {
   stopDemo();
-  if (sampleMode) { engine.reset(); interpretedTranscript = ''; sampleMode = false; $('transcript').value = ''; committed = empty(); render(committed); }
+  if (sampleMode) { cameraFollowing = true; manualFrame = null; engine.reset(); interpretedTranscript = ''; sampleMode = false; $('transcript').value = ''; committed = empty(); render(committed); }
   if (!speechActive) speechBase = $('transcript').value;
   muted = false; listening = true; setMic();
   if (speechActive) { restartOnEnd = true; $('status').textContent = 'Resuming microphone…'; }
@@ -408,6 +477,7 @@ if (Speech) {
 render(scene);
 fetch('/api/config', { credentials: 'same-origin' }).then(response => { if (!response.ok) throw Error(); return response.json(); }).then(config => {
   serverReady = config.configured; connectionSource = config.connectionSource || (serverReady ? 'server' : 'none'); document.body.dataset.model = sessionKey || serverReady ? 'connected' : 'missing'; model = config.model; $('model').value = model;
+  $('setup-model').textContent = serverReady || sessionKey ? 'Model settings' : 'Save app connection';
   $('model').disabled = serverReady || connectionBusy; $('key').disabled = serverReady || connectionBusy;
   if (!sessionKey) $('mode').textContent = serverReady ? 'Model remembered · ' + model : 'Model setup required';
   if (!sampleMode && !sessionKey) {
@@ -422,7 +492,8 @@ fetch('/api/config', { credentials: 'same-origin' }).then(response => { if (!res
 let compactViewport = window.innerWidth < 600;
 window.addEventListener?.('resize', () => {
   const compact = window.innerWidth < 600;
-  if (compact === compactViewport) return;
-  compactViewport = compact; zoom = 1; panX = panY = 0; render(scene);
+  if (compact === compactViewport) { view(); return; }
+  compactViewport = compact; manualFrame = null; if (compact && sampleMode) cameraFollowing = true;
+  zoom = 1; panX = panY = 0; render(scene);
 });
 $('app-starting').hidden = true;

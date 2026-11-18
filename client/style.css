@@ -11,7 +11,16 @@
 .mute-button:disabled{opacity:.4}
 .voice-button.muted .voice-symbol{background:#65554d;color:#f4c5b8}
 #visual .node-shell{transition:stroke .45s,fill .45s}
-#visual .canvas-concept[data-focused=true] .node-shell{stroke:#cb4b3180;fill:#fffcf6}
+#visual .canvas-concept:not([data-rich=true])[data-focused=true] .node-shell{stroke:#cb4b3180;fill:#fffcf6}
+#visual .canvas-concept[data-rich=true][data-focused=true] .node-shell{stroke:#cb4b3199;stroke-width:1.4}
+#visual .canvas-regions rect{transition:fill-opacity .5s}
+body[data-rich=true] #visual{overflow:hidden}
+#follow{display:none!important}
+body[data-rich=true] #follow{display:inline-flex!important;font:9px var(--mono);padding:4px 0;color:var(--muted);min-width:38px}
+body[data-rich=true] #follow[aria-pressed=true]{color:var(--accent)}
+body[data-rich=true] #follow[aria-pressed=true]:before{content:'·';margin-right:4px}
+.layout-options{max-height:min(340px,50dvh);overflow:auto}
+@media(max-width:600px){body[data-rich=true] .canvas-footer #count{display:none}body[data-rich=true] .zoom-tools{gap:13px}}
 #visual .concept-halo{transition:opacity .5s}
 #visual .canvas-connection[data-focused=true]>path{stroke:#cb4b31;stroke-opacity:.7}
 @media(prefers-reduced-motion:no-preference){

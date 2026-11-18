@@ -20,7 +20,7 @@ export const sceneSchema = {
 
 // Provider strings can contain control characters. Keep visible meaning while
 // ensuring both DOM text and standalone SVG exports contain valid XML text.
-function sceneText(value) {
+export function sceneText(value) {
   return String(value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ');
 }
 

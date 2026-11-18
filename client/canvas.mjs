@@ -1,4 +1,6 @@
 import { positionScene } from './scene.mjs';
+import { richPositionScene, richNodeSize } from './rich-scene.mjs';
+import { visualElement, visualTextLines, visualPalette, renderRichNode } from './visual-components.mjs';
 
 const canvasNS = 'http://www.w3.org/2000/svg';
 function canvasElement(tag, attrs = {}, text) {
@@ -22,6 +24,13 @@ function canvasLines(text, width, max = 2) {
 }
 
 function canvasLayout(scene, layout, compact) {
+  if (Array.isArray(scene.groups)) {
+    const positions = richPositionScene(scene, layout, compact), header = compact ? 120 : 100;
+    for (const point of positions.points.values()) point.y += header;
+    for (const region of positions.regions) region.y += header;
+    for (const mark of positions.decorations) { mark.y += header; if (mark.y2 !== undefined) mark.y2 += header; }
+    return { ...positions, height: positions.height + header };
+  }
   let positions = positionScene(scene, layout);
   if (compact && ['flow', 'architecture'].includes(layout) && scene.edges.length) {
     const layers = new Map();
@@ -41,7 +50,24 @@ function canvasLayout(scene, layout, compact) {
   return positions;
 }
 
-function canvasEdgeGeometry(a, b, compact) {
+function canvasEdgeGeometry(a, b, compact, aSize, bSize) {
+  if (aSize && bSize) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    if (Math.abs(dy) > Math.abs(dx) * .8 && Math.abs(dy) > 100) {
+      if (dy > 0) {
+        const ay = a.y + aSize.height / 2 + 7, by = b.y - bSize.height / 2 - 13, middle = (ay + by) / 2;
+        return { d: `M ${a.x} ${ay} C ${a.x} ${middle} ${b.x} ${middle} ${b.x} ${by}`, x: (a.x + b.x) / 2 + (Math.abs(dx) < 50 ? 38 : 0), y: middle - 8 };
+      }
+      const right = Math.max(a.x + aSize.width / 2, b.x + bSize.width / 2) + 52;
+      return { d: `M ${a.x + aSize.width / 2 + 5} ${a.y} C ${right} ${a.y} ${right} ${b.y} ${b.x + bSize.width / 2 + 13} ${b.y}`, x: right + 12, y: (a.y + b.y) / 2 };
+    }
+    if (dx < -80) {
+      const bottom = Math.max(a.y + aSize.height / 2, b.y + bSize.height / 2) + 64;
+      return { d: `M ${a.x} ${a.y + aSize.height / 2 + 5} C ${a.x} ${bottom} ${b.x} ${bottom} ${b.x} ${b.y + bSize.height / 2 + 13}`, x: (a.x + b.x) / 2, y: bottom + 8 };
+    }
+    const direction = Math.sign(dx) || 1, ax = a.x + direction * (aSize.width / 2 + 6), bx = b.x - direction * (bSize.width / 2 + 13), mid = (ax + bx) / 2;
+    return { d: `M ${ax} ${a.y} C ${mid} ${a.y} ${mid} ${b.y} ${bx} ${b.y}`, x: mid, y: (a.y + b.y) / 2 - 12 };
+  }
   let d, x, y;
   if (compact && Math.abs(b.y - a.y) > 80) {
     const direction = Math.sign(b.y - a.y), ay = a.y + direction * 56, by = b.y - direction * 63, mid = (ay + by) / 2;
@@ -67,7 +93,7 @@ function canvasEdgeGeometry(a, b, compact) {
 export class CanvasRenderer {
   constructor(svg, onSize) {
     this.svg = svg; this.onSize = onSize;
-    this.nodes = new Map(); this.edges = new Map(); this.focusIds = [];
+    this.nodes = new Map(); this.edges = new Map(); this.regions = new Map(); this.marks = new Map(); this.focusIds = [];
     this.size = { width: 1100, height: 660 }; this.frame = null;
     this.animations = new Set(); this.scene = null;
     this.motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -92,7 +118,7 @@ export class CanvasRenderer {
   clear() {
     this.cancelFrame();
     for (const animation of this.animations) animation.cancel();
-    this.animations.clear(); this.nodes.clear(); this.edges.clear(); this.focusIds = [];
+    this.animations.clear(); this.nodes.clear(); this.edges.clear(); this.regions.clear(); this.marks.clear(); this.focusIds = [];
     this.svg.replaceChildren(); this.scene = null;
     this.size = { width: 1100, height: 660 }; this.onSize(this.size);
   }
@@ -101,11 +127,15 @@ export class CanvasRenderer {
     const marker = canvasElement('marker', { id: 'arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: 'auto' });
     marker.append(canvasElement('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: '#938d81' }));
     const defs = canvasElement('defs'); defs.append(marker);
+    this.regionLayer = canvasElement('g', { class: 'canvas-regions' });
+    this.markLayer = canvasElement('g', { class: 'canvas-story' });
+    this.heading = canvasElement('g', { class: 'canvas-heading' });
     this.edgeLayer = canvasElement('g', { class: 'canvas-connections' });
     this.nodeLayer = canvasElement('g', { class: 'canvas-concepts' });
-    this.svg.append(this.title, defs, this.edgeLayer, this.nodeLayer);
+    this.svg.append(this.title, defs, this.regionLayer, this.markLayer, this.edgeLayer, this.nodeLayer, this.heading);
   }
-  nodeContent(node, compact) {
+  nodeContent(node, compact, rich = false) {
+    if (rich) return renderRichNode(node, compact);
     const group = canvasElement('g', { class: 'concept-content' }), color = '#fbfaf6';
     const proposed = /^Proposed\b/i.test(node.detail);
     const outline = proposed ? { 'stroke-dasharray': '4 3' } : {};
@@ -124,12 +154,60 @@ export class CanvasRenderer {
     if (!compact && detail && node.kind !== 'decision') group.append(canvasElement('text', { x: 0, y: 34, 'text-anchor': 'middle', fill: '#8b8376', 'font-size': 10 }, canvasLines(detail, 31, 1)[0]));
     return group;
   }
+  compose(positions, next, layout, compact) {
+    const regions = new Set();
+    for (const region of positions.regions || []) {
+      regions.add(region.id);
+      let record = this.regions.get(region.id);
+      if (!record) {
+        const tone = next.nodes.find(node => node.group === region.id && node.tone !== 'neutral')?.tone || ['accent', 'positive', 'caution', 'neutral'][(region.ordinal - 1) % 4];
+        const palette = visualPalette[tone] || visualPalette.neutral;
+        const group = canvasElement('g', { 'data-region': region.id });
+        const rect = canvasElement('rect', { rx: 12, fill: palette.wash, 'fill-opacity': .65, stroke: palette.line, 'stroke-opacity': .55, 'stroke-width': .8 });
+        const label = canvasElement('text', { x: 25, y: 40, 'font-family': 'Instrument Serif, Georgia, serif', 'font-size': 26, fill: '#394038' });
+        const ordinal = canvasElement('text', { y: 34, 'font-family': 'IBM Plex Mono, monospace', 'font-size': 9, fill: palette.ink });
+        const rule = canvasElement('path', { fill: 'none', stroke: palette.line, 'stroke-width': .8 });
+        group.append(rect, label, ordinal, rule); this.regionLayer.append(group);
+        record = { group, rect, label, ordinal, rule, point: { ...region } }; this.regions.set(region.id, record);
+        this.animate(group, [{ opacity: 0 }, { opacity: 1 }], { duration: 400 });
+      }
+      record.label.textContent = region.label;
+      record.ordinal.textContent = String(region.ordinal).padStart(2, '0');
+      record.origin = { ...record.point }; record.target = { ...region };
+    }
+    for (const [id, record] of this.regions) if (!regions.has(id)) { record.group.remove(); this.regions.delete(id); }
+    const marks = new Set();
+    for (const mark of positions.decorations || []) {
+      const id = mark.kind + '-' + mark.id; marks.add(id);
+      let record = this.marks.get(id);
+      if (!record) {
+        const group = canvasElement('g', { 'data-story-mark': mark.id });
+        const shape = mark.kind === 'line' ? canvasElement('path', { fill: 'none', stroke: '#bcc9c8', 'stroke-width': 1.4, pathLength: 1 }) : canvasElement('circle', { r: 6, fill: '#f7f5f0', stroke: '#5f837a', 'stroke-width': 1.5 });
+        group.append(shape);
+        if (mark.kind === 'stop') group.append(canvasElement('text', { x: 0, y: -22, 'text-anchor': 'middle', 'font-size': 10, 'font-family': 'IBM Plex Mono, monospace', fill: '#7a847a' }, String(mark.ordinal).padStart(2, '0')));
+        this.markLayer.append(group); record = { group, shape, kind: mark.kind, nodeId: mark.id, point: { ...mark } }; this.marks.set(id, record);
+        this.animate(group, [{ opacity: 0 }, { opacity: 1 }], { duration: 420 });
+      }
+      record.origin = { ...record.point }; record.target = { ...mark };
+    }
+    for (const [id, record] of this.marks) if (!marks.has(id)) { record.group.remove(); this.marks.delete(id); }
+    this.heading.replaceChildren();
+    if (Array.isArray(next.groups)) {
+      const label = ({ flow: 'THE FLOW OF AN IDEA', architecture: 'A SYSTEM, TAKING SHAPE', mindmap: 'CONNECTED THINKING', cards: 'THE ESSENTIAL IDEAS', timeline: 'A STORY IN SEQUENCE', comparison: 'OPTIONS AND TRADEOFFS', layers: 'HOW THE PIECES FIT' })[layout];
+      this.heading.append(canvasElement('text', { x: 40, y: 22, 'font-family': 'IBM Plex Mono, monospace', 'font-size': 9, 'letter-spacing': 1.5, fill: '#7a8277' }, label));
+      const font = compact ? 29 : 40, width = Math.max(18, Math.floor((positions.width - 80) / (font * .48)));
+      visualTextLines(next.title, width, 2).forEach((line, index) => this.heading.append(canvasElement('text', { x: 40, y: 64 + index * (font + 2), 'font-family': 'Instrument Serif, Georgia, serif', 'font-size': font, fill: '#30362f' }, line)));
+    }
+  }
   paint(next, { layout = next.type, compact = false, focusIds = [], partial = false } = {}) {
     if (!next.nodes.length) { this.clear(); return; }
     this.cancelFrame();
     if (!this.scene) this.initialize(next.title);
     const wasEmpty = !this.scene, previousSize = { ...this.size };
     const positions = canvasLayout(next, layout, compact), added = [], changed = [];
+    const rich = Array.isArray(next.groups);
+    this.svg.setAttribute('data-composition', layout); this.svg.setAttribute('data-rich', String(rich));
+    this.compose(positions, next, layout, compact);
     this.title.textContent = next.title; this.compact = compact;
     const nextIds = new Set(next.nodes.map(node => node.id));
     for (const [id, record] of this.nodes) if (!nextIds.has(id)) {
@@ -139,26 +217,36 @@ export class CanvasRenderer {
       else record.group.remove();
     }
     for (const node of next.nodes) {
-      const target = positions.points.get(node.id), semanticSignature = JSON.stringify([node.label, node.kind, node.detail]);
-      const signature = JSON.stringify([semanticSignature, compact]);
+      const target = positions.points.get(node.id), semanticSignature = JSON.stringify(node);
+      const signature = JSON.stringify([semanticSignature, compact, rich]);
+      const size = rich ? richNodeSize(node) : { width: 210, height: 110 };
       let record = this.nodes.get(node.id);
       if (!record) {
         const group = canvasElement('g', { 'data-node': node.id, class: 'canvas-concept' });
         const halo = canvasElement('rect', { class: 'concept-halo', x: -115, y: -66, width: 230, height: 132, rx: 16, fill: '#cb4b31', 'fill-opacity': .045, stroke: '#cb4b31', 'stroke-width': .9, 'stroke-opacity': .28, opacity: 0, 'pointer-events': 'none' });
-        const content = this.nodeContent(node, compact);
+        const content = this.nodeContent(node, compact, rich);
         group.append(halo, content); this.nodeLayer.append(group);
         // New thoughts unfold near their destination, keeping established ideas
         // anchored instead of flying across the canvas.
         record = { group, halo, content, point: { x: target.x, y: target.y + (this.moving ? 16 : 0) }, signature, semanticSignature, target };
         this.nodes.set(node.id, record); added.push(node.id);
-        this.animate(content, [{ opacity: 0 }, { opacity: 1 }], { duration: 430, easing: 'ease-out' });
+        this.animate(content, [{ opacity: 0 }, { opacity: 1 }], { duration: rich ? 520 : 430, delay: rich ? Math.min(3, added.length - 1) * 45 : 0, fill: 'backwards', easing: 'ease-out' });
       } else if (record.signature !== signature) {
-        const content = this.nodeContent(node, compact);
+        const content = this.nodeContent(node, compact, rich);
         record.content.replaceChildren(...Array.from(content.children)); record.signature = signature;
         if (record.semanticSignature !== semanticSignature) changed.push(node.id);
         record.semanticSignature = semanticSignature;
         this.animate(record.content, [{ opacity: .45 }, { opacity: 1 }], { duration: 280, easing: 'ease-out' });
       }
+      record.group.setAttribute('data-rich', String(rich)); record.group.setAttribute('data-state', node.state || 'normal');
+      record.content.setAttribute('data-kind', node.kind);
+      if (rich && (added.includes(node.id) || changed.includes(node.id))) {
+        const meter = record.content.querySelector?.('[data-meter]');
+        if (meter) this.animate(meter, [{ strokeDasharray: '0 100' }, { strokeDasharray: meter.getAttribute('stroke-dasharray') }], { duration: 850, easing: 'ease-out' });
+      }
+      record.size = rich ? size : null;
+      record.halo.setAttribute('x', -size.width / 2 - 11); record.halo.setAttribute('y', -size.height / 2 - 11);
+      record.halo.setAttribute('width', size.width + 22); record.halo.setAttribute('height', size.height + 22);
       record.origin = { ...record.point }; record.target = target;
     }
     const nextEdges = new Set();
@@ -199,6 +287,10 @@ export class CanvasRenderer {
         x: record.origin.x + (record.target.x - record.origin.x) * eased,
         y: record.origin.y + (record.target.y - record.origin.y) * eased
       };
+      for (const record of [...this.regions.values(), ...this.marks.values()]) {
+        record.point = { ...record.target };
+        for (const key of ['x', 'y', 'width', 'height', 'x2', 'y2']) if (typeof record.target[key] === 'number') record.point[key] = record.origin[key] + (record.target[key] - record.origin[key]) * eased;
+      }
       this.size = wasEmpty ? this.targetSize : {
         width: previousSize.width + (this.targetSize.width - previousSize.width) * eased,
         height: previousSize.height + (this.targetSize.height - previousSize.height) * eased
@@ -209,11 +301,21 @@ export class CanvasRenderer {
     frame(start);
   }
   draw() {
+    for (const record of this.regions.values()) {
+      const p = record.point;
+      record.group.setAttribute('transform', `translate(${p.x} ${p.y})`); record.rect.setAttribute('width', p.width); record.rect.setAttribute('height', p.height);
+      record.ordinal.setAttribute('x', p.width - 42); record.rule.setAttribute('d', `M 25 62 H ${p.width - 25}`);
+    }
+    for (const record of this.marks.values()) {
+      const p = record.point;
+      if (record.kind === 'line') record.shape.setAttribute('d', `M ${p.x} ${p.y} L ${p.x2} ${p.y2}`);
+      else record.group.setAttribute('transform', `translate(${p.x} ${p.y})`);
+    }
     for (const record of this.nodes.values()) record.group.setAttribute('transform', `translate(${record.point.x} ${record.point.y})`);
     for (const record of this.edges.values()) {
       const a = this.nodes.get(record.edge.from)?.point, b = this.nodes.get(record.edge.to)?.point;
       if (!a || !b) continue;
-      const geometry = canvasEdgeGeometry(a, b, this.compact);
+      const geometry = canvasEdgeGeometry(a, b, this.compact, this.nodes.get(record.edge.from)?.size, this.nodes.get(record.edge.to)?.size);
       record.path.setAttribute('d', geometry.d); record.current.setAttribute('d', geometry.d);
       record.label.setAttribute('transform', `translate(${geometry.x} ${geometry.y})`);
     }
@@ -223,6 +325,7 @@ export class CanvasRenderer {
     this.cancelFrame();
     if (!this.scene) return;
     for (const record of this.nodes.values()) record.point = { ...record.target };
+    for (const record of [...this.regions.values(), ...this.marks.values()]) record.point = { ...record.target };
     this.size = { ...this.targetSize }; this.draw();
   }
   focus(ids, pulse = true) {
@@ -236,5 +339,7 @@ export class CanvasRenderer {
       if (active && changed && pulse) this.animate(record.halo, [{ opacity: .1 }, { opacity: 1, offset: .35 }, { opacity: .7 }, { opacity: 1 }], { duration: 1050, easing: 'ease-out' });
     }
     for (const record of this.edges.values()) record.group.setAttribute('data-focused', String(next.includes(record.edge.from) && next.includes(record.edge.to)));
+    for (const record of this.marks.values()) if (record.kind === 'stop') record.shape.setAttribute('fill', next.includes(record.nodeId) ? '#cb4b31' : '#f7f5f0');
+    for (const [id, record] of this.regions) record.rect.setAttribute('fill-opacity', this.scene?.nodes.some(node => node.group === id && next.includes(node.id)) ? .9 : .55);
   }
 }
