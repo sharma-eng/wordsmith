@@ -1,4 +1,6 @@
-import { validateScene, partialScene, positionScene } from './scene.mjs';
+import { validateScene } from './scene.mjs';
+import { speechChange, onlyVocalFillers, readVisualDecision, partialVisualDecision, sameScene } from './understanding.mjs';
+import { CanvasRenderer } from './canvas.mjs';
 import { LiveEngine, consumeResponses } from './live-engine.mjs';
 
 const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
@@ -7,7 +9,7 @@ let scene = empty(), committed = empty(), layout = 'auto', history = [], session
 let demoTimer = null, listening = false, recognition, speechBase = '', sessionFinal = '', speechActive = false, restarting = null, restartOnEnd = false;
 let modelError = false, connectionBusy = false, connectionAttempt = 0, connectionController = null, connectionFocus = null;
 let sampleMode = false, generationStart = 0, firstComponent = false, fitted = { width: 1100, height: 660 }, zoom = 1;
-let panX = 0, panY = 0, drag = null;
+let panX = 0, panY = 0, drag = null, interpretedTranscript = '', interpretedLayout = 'auto';
 
 const examples = [
   { label: 'System architecture', text: 'We have a frontend that calls an API. The API writes to Postgres and publishes events to a queue. A worker consumes the queue and sends emails.', scene: { title: 'An event-driven application', type: 'architecture', nodes: [
@@ -32,96 +34,41 @@ function svgEl(tag, attrs = {}, text) {
   if (text !== undefined) element.textContent = text;
   return element;
 }
-function lines(text, width = 22, max = 3) {
-  const result = [''];
-  for (let word of text.split(/\s+/)) {
-    while (word.length > width) { if (result.at(-1)) result.push(''); result[result.length - 1] = word.slice(0, width); word = word.slice(width); result.push(''); }
-    if ((result.at(-1) + ' ' + word).trim().length > width) result.push(word); else result[result.length - 1] += (result.at(-1) ? ' ' : '') + word;
-  }
-  if (result.length > max) result[max - 1] = result[max - 1].slice(0, width - 1) + '…';
-  return result.slice(0, max);
-}
 function view() {
   const width = fitted.width / zoom, height = fitted.height / zoom;
   $('visual').setAttribute('viewBox', `${(fitted.width - width) / 2 + panX} ${(fitted.height - height) / 2 + panY} ${width} ${height}`);
   $('zoom-level').textContent = Math.round(zoom * 100) + '%';
 }
-function render(next, { remember = false } = {}) {
-  if (remember && JSON.stringify(next) !== JSON.stringify(committed)) { history.push(committed); history = history.slice(-30); committed = next; }
+const canvas = new CanvasRenderer($('visual'), size => { fitted = size; view(); });
+function render(next, { remember = false, focusIds = [], partial = false } = {}) {
+  if (remember && !sameScene(next, committed)) { history.push(committed); history = history.slice(-30); committed = next; }
+  const unchanged = sameScene(next, scene);
   scene = next;
   document.body.classList.toggle('has-scene', next.nodes.length > 0);
   $('empty-state').hidden = next.nodes.length > 0;
-  const svg = $('visual'); svg.setAttribute('data-empty', String(!next.nodes.length)); svg.replaceChildren(); svg.append(svgEl('title', {}, next.title));
-  const marker = svgEl('marker', { id: 'arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: 'auto' });
-  marker.append(svgEl('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: '#938d81' }));
-  const defs = svgEl('defs'); defs.append(marker); svg.append(defs);
+  $('visual').setAttribute('data-empty', String(!next.nodes.length));
   $('canvas-title').textContent = next.title;
   $('count').textContent = `${next.nodes.length} components · ${next.edges.length} ${next.edges.length === 1 ? 'connection' : 'connections'}`;
   $('undo').disabled = !history.length;
-  if (!next.nodes.length) { fitted = { width: 1100, height: 660 }; panX = panY = 0; view(); return; }
+  if (!next.nodes.length) { panX = panY = 0; canvas.clear(); return; }
   const effectiveLayout = layout === 'auto' ? next.type : layout;
   const compact = typeof window.innerWidth === 'number' && window.innerWidth < 600;
-  let positions = positionScene(next, effectiveLayout);
-  if (compact && ['flow', 'architecture'].includes(effectiveLayout) && next.edges.length) {
-    const layers = new Map();
-    for (const node of next.nodes) {
-      const rank = positions.points.get(node.id).x;
-      if (!layers.has(rank)) layers.set(rank, []);
-      layers.get(rank).push(node);
-    }
-    const ordered = [...layers.entries()].sort((a, b) => a[0] - b[0]);
-    const width = Math.max(500, Math.max(...ordered.map(([, nodes]) => nodes.length)) * 245 + 65);
-    const height = Math.max(620, ordered.length * 165 + 70), points = new Map();
-    ordered.forEach(([, nodes], rank) => nodes.forEach((node, index) => points.set(node.id, { x: width / 2 + (index - (nodes.length - 1) / 2) * 245, y: 85 + rank * 165 })));
-    positions = { points, width, height };
+  if (unchanged && canvas.scene && canvas.layout === effectiveLayout && canvas.compact === compact) {
+    if (focusIds.length) canvas.focus(focusIds);
+    return;
   }
-  fitted = positions; view();
-  for (const edge of next.edges) {
-    const a = positions.points.get(edge.from), b = positions.points.get(edge.to);
-    if (!a || !b) continue;
-    let d, lx, ly;
-    if (compact && Math.abs(b.y - a.y) > 80) {
-      const direction = Math.sign(b.y - a.y), ay = a.y + direction * 56, by = b.y - direction * 63, mid = (ay + by) / 2;
-      d = `M ${a.x} ${ay} C ${a.x} ${mid} ${b.x} ${mid} ${b.x} ${by}`; lx = (a.x + b.x) / 2 + (Math.abs(a.x - b.x) < 40 ? 28 : 0); ly = mid - 10;
-    } else if (Math.abs(b.x - a.x) > 110) {
-      const direction = Math.sign(b.x - a.x), ax = a.x + direction * 105, bx = b.x - direction * 112;
-      if (direction > 0) { const mid = (ax + bx) / 2; d = `M ${ax} ${a.y} C ${mid} ${a.y} ${mid} ${b.y} ${bx} ${b.y}`; lx = mid; ly = (a.y + b.y) / 2 - 13; }
-      else { const bottom = Math.max(a.y, b.y) + 110; d = `M ${a.x} ${a.y + 56} C ${a.x} ${bottom} ${b.x} ${bottom} ${b.x} ${b.y + 63}`; lx = (a.x + b.x) / 2; ly = bottom - 12; }
-    } else {
-      const direction = Math.sign(b.y - a.y) || 1, ay = a.y + direction * 56, by = b.y - direction * 63;
-      d = `M ${a.x} ${ay} L ${b.x} ${by}`; lx = (a.x + b.x) / 2 + 28; ly = (ay + by) / 2;
-    }
-    svg.append(svgEl('path', { d, fill: 'none', stroke: '#aaa397', 'stroke-width': 1.2, 'marker-end': 'url(#arrow)' }));
-    if (edge.label) {
-      const width = Math.min(155, edge.label.length * 5.8 + 14);
-      svg.append(svgEl('rect', { x: lx - width / 2, y: ly - 11, width, height: 21, rx: 2, fill: '#f7f5f0', stroke: '#f7f5f0' }), svgEl('text', { x: lx, y: ly + 3, 'text-anchor': 'middle', fill: '#7c7569', 'font-size': 10 }, edge.label));
-    }
-  }
-  next.nodes.forEach(node => {
-    const { x, y } = positions.points.get(node.id), group = svgEl('g', { 'data-node': node.id });
-    group.append(svgEl('title', {}, node.label + (node.detail ? ': ' + node.detail : '')));
-    const color = '#fbfaf6';
-    if (node.kind === 'decision') group.append(svgEl('path', { d: `M ${x} ${y - 63} L ${x + 113} ${y} L ${x} ${y + 63} L ${x - 113} ${y} Z`, fill: color, stroke: '#c9c3b6', 'stroke-width': 1.0 }));
-    else {
-      if (node.kind === 'queue') group.append(svgEl('rect', { x: x - 99, y: y - 62, width: 198, height: 107, rx: 10, fill: '#eeebe3', stroke: '#d6d0c4' }));
-      group.append(svgEl('rect', { x: x - 105, y: y - 55, width: 210, height: 110, rx: node.kind === 'database' ? 17 : 4, fill: color, stroke: '#cec8bd', 'stroke-width': 1.0 }));
-      if (node.kind === 'database') group.append(svgEl('ellipse', { cx: x, cy: y - 43, rx: 105, ry: 12, fill: '#f3f0e9', stroke: '#cec8bd' }));
-    }
-    const headerY = node.kind === 'database' ? y - 18 : y - 32;
-    if (!compact) group.append(svgEl('text', { x, y: headerY, 'text-anchor': 'middle', fill: '#8d8679', 'font-size': 8, 'font-family': 'IBM Plex Mono, monospace', 'letter-spacing': 1.1 }, node.kind.toUpperCase()));
-    const labelLines = lines(node.label, compact ? 18 : node.kind === 'decision' ? 17 : 23, 2);
-    const base = y + (node.kind === 'database' ? 7 : 0) - (labelLines.length - 1) * 7;
-    labelLines.forEach((line, i) => group.append(svgEl('text', { x, y: base + i * 17, 'text-anchor': 'middle', fill: '#312e28', 'font-size': compact ? 20 : 16, 'font-family': node.kind === 'code' ? 'monospace' : 'DM Sans, sans-serif', 'font-weight': 500 }, line)));
-    if (!compact && node.detail && node.kind !== 'decision') group.append(svgEl('text', { x, y: y + 34, 'text-anchor': 'middle', fill: '#8b8376', 'font-size': 10 }, lines(node.detail, 31, 1)[0]));
-    svg.append(group);
-  });
+  canvas.layout = effectiveLayout;
+  canvas.paint(next, { layout: effectiveLayout, compact, focusIds, partial });
 }
 
 const engine = new LiveEngine({
   generate: generateScene,
   onState(state, error) {
     if (state === 'queued') $('render-status').textContent = engine.active ? 'LISTENING · NEW WORDS QUEUED' : 'MODEL UPDATE QUEUED';
+    if (state !== 'queued') document.body.dataset.thinking = String(state === 'generating');
     if (state === 'generating') { generationStart = performance.now(); firstComponent = false; $('render-status').textContent = 'MODEL IS THINKING…'; }
+    if (state === 'held') { $('render-status').textContent = 'LIVE · FOLLOWING ALONG'; $('latency').textContent = 'Keeping the picture steady'; }
+    if (state === 'focused') { $('render-status').textContent = 'LIVE · FOLLOWING THIS THREAD'; $('latency').textContent = 'Attention, without a redraw'; }
     if (state === 'ready') { $('render-status').textContent = 'LIVE · ' + model; $('mode').textContent = 'AI connected · ' + model; }
     if (state === 'error') {
       modelError = true;
@@ -132,30 +79,44 @@ const engine = new LiveEngine({
     }
   },
   onScene(next, meta) {
-    render(next, { remember: !meta.partial });
+    render(next, { remember: !meta.partial, focusIds: meta.focusIds, partial: meta.partial });
     if (!firstComponent && next.nodes.length) { firstComponent = true; $('latency').textContent = ((performance.now() - generationStart) / 1000).toFixed(1) + ' s to first component'; }
     if (!meta.partial) $('latency').textContent += ' · updated';
-  }
+  },
+  onFocus(ids) { canvas.focus(ids); }
 });
 
 async function generateScene(transcript, signal, onPartial) {
-  const prior = committed;
-  const response = await fetch('/api/scene', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript, previous: prior, layout, sessionKey, model }) });
+  const prior = committed, requestedLayout = layout;
+  const change = speechChange(interpretedTranscript, transcript);
+  const layoutChanged = interpretedLayout !== requestedLayout;
+  if (!change && !layoutChanged) return { action: 'hold' };
+  if (!layoutChanged && change?.type === 'addition' && onlyVocalFillers(change.text)) {
+    interpretedTranscript = transcript;
+    return { action: 'hold' };
+  }
+  const response = await fetch('/api/scene', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+    transcript, previous: prior, layout: requestedLayout, sessionKey, model,
+    visualProtocol: 1, changeStart: change?.start ?? transcript.length, changeType: layoutChanged ? 'presentation' : change.type
+  }) });
   if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.error || 'Could not connect to the model. Try again.'); }
-  let previousLength = -1;
+  let previousSignature = '';
   const output = await consumeResponses(response.body, text => {
-    // A complete component can render before the complete JSON document arrives.
     try {
-      const next = partialScene(text, prior);
+      const next = partialVisualDecision(text, prior);
       const signature = next && JSON.stringify(next);
-      if (signature && signature !== previousLength) { previousLength = signature; onPartial(next); }
+      if (signature && signature !== previousSignature) { previousSignature = signature; onPartial(next); }
     } catch { /* Wait for the next complete, valid component. */ }
   });
-  return validateScene(JSON.parse(output));
+  if (signal.aborted) throw new DOMException('The discussion changed.', 'AbortError');
+  const decision = readVisualDecision(JSON.parse(output), prior);
+  interpretedTranscript = transcript; interpretedLayout = requestedLayout;
+  return decision;
 }
+
 function updateTranscript() {
   sampleMode = false;
-  if (!$('transcript').value.trim()) { engine.reset(); committed = empty(); render(committed); return; }
+  if (!$('transcript').value.trim()) { engine.reset(); interpretedTranscript = ''; committed = empty(); document.body.dataset.thinking = 'false'; render(committed); return; }
   if (modelError) return;
   if (!serverReady && !sessionKey) {
     $('render-status').textContent = 'TRANSCRIPT READY · CONNECT A MODEL';
@@ -166,6 +127,7 @@ function updateTranscript() {
   engine.submit($('transcript').value);
 }
 function resetCanvas() {
+  interpretedTranscript = ''; interpretedLayout = layout; document.body.dataset.thinking = 'false';
   stopDemo(); pauseSpeech(); engine.reset(); sampleMode = false; speechBase = ''; sessionFinal = '';
   $('transcript').value = ''; history = []; committed = empty(); zoom = 1; render(committed);
   $('latency').textContent = 'Waiting for an idea'; $('render-status').textContent = serverReady || sessionKey ? 'MODEL READY' : 'MODEL SETUP REQUIRED';
@@ -175,6 +137,7 @@ function resetCanvas() {
 }
 function stopDemo() { clearInterval(demoTimer); demoTimer = null; $('demo').textContent = 'Watch a thought unfold'; }
 function showExample(example, animate = false) {
+  interpretedTranscript = ''; document.body.dataset.thinking = 'false';
   setExamplesOpen(false); panX = panY = 0;
   stopDemo(); pauseSpeech(); engine.reset(); sampleMode = true; zoom = 1;
   $('transcript').value = example.text; speechBase = example.text;
@@ -263,7 +226,7 @@ async function connectModel(event) {
     if (!response.ok || result.connected !== true) throw Error(result.error || 'The model connection could not be verified. Try again.');
     connectionVerified = true;
     connectionController = null;
-    engine.reset(); modelError = false; serverReady = result.remembered === true || serverReady; connectionSource = result.connectionSource || connectionSource; sessionKey = result.remembered ? '' : key; $('key').value = ''; model = result.model || selectedModel;
+    engine.reset(); interpretedTranscript = ''; modelError = false; serverReady = result.remembered === true || serverReady; connectionSource = result.connectionSource || connectionSource; sessionKey = result.remembered ? '' : key; $('key').value = ''; model = result.model || selectedModel;
     $('mode').textContent = 'AI connected · ' + model; document.body.dataset.model = 'connected';
     setConnectionBusy(false); closeConnection();
     $('model-notice').hidden = false; $('model-notice').dataset.state = 'success';
@@ -309,7 +272,7 @@ $('disconnect').onclick = async () => {
   $('model-message').textContent = 'No API key is saved for this app yet.';
   $('setup-model').textContent = 'Connect model'; document.body.dataset.model = serverReady ? 'connected' : 'missing';
 };
-$('retry').onclick = () => { modelError = false; engine.reset(); updateTranscript(); };
+$('retry').onclick = () => { modelError = false; engine.reset(); interpretedTranscript = ''; updateTranscript(); };
 function setTranscriptOpen(open) {
   $('transcript-panel').hidden = !open;
   document.body.classList.toggle('transcript-open', open);
@@ -360,6 +323,7 @@ function stopPanning() { drag = null; $('visual').dataset.dragging = 'false'; }
 $('visual').addEventListener('pointerup', stopPanning);
 $('visual').addEventListener('pointercancel', stopPanning);
 $('export').onclick = () => {
+  canvas.finish();
   const svg = $('visual').cloneNode(true); svg.setAttribute('xmlns', NS);
   svg.setAttribute('viewBox', `0 0 ${fitted.width} ${fitted.height}`); svg.setAttribute('width', fitted.width); svg.setAttribute('height', fitted.height);
   const data = new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }), url = URL.createObjectURL(data), anchor = document.createElement('a');
@@ -374,7 +338,7 @@ examples.forEach((example, index) => {
 });
 $('demo').onclick = () => { if (demoTimer) stopDemo(); else showExample(examples[0], true); };
 
-function setMic() { $('mic').classList.toggle('listening', listening); $('mic-label').textContent = listening ? 'Pause listening' : 'Start speaking'; $('mic').setAttribute('aria-pressed', String(listening)); }
+function setMic() { document.body.classList.toggle('is-listening', listening); $('mic').classList.toggle('listening', listening); $('mic-label').textContent = listening ? 'Pause listening' : 'Start speaking'; $('mic').setAttribute('aria-pressed', String(listening)); }
 function startRecognition() {
   if (!listening || speechActive) return;
   try { recognition.start(); speechActive = true; }
@@ -412,7 +376,7 @@ if (Speech) {
   $('mic').onclick = () => {
     stopDemo();
     if (listening) { pauseSpeech(); return; }
-    if (sampleMode) { engine.reset(); sampleMode = false; $('transcript').value = ''; committed = empty(); render(committed); }
+    if (sampleMode) { engine.reset(); interpretedTranscript = ''; sampleMode = false; $('transcript').value = ''; committed = empty(); render(committed); }
     speechBase = $('transcript').value; listening = true; setMic();
     if (speechActive) restartOnEnd = true; else startRecognition();
   };

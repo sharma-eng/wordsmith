@@ -6,7 +6,11 @@ Use Space to start or pause listening and T to open the transcript when not edit
 
 ## Architecture
 
-Browser speech recognition produces interim and final transcript updates. The single-request queue coalesces new speech with a maximum wait, allows the current model response to finish, and then processes the latest transcript. A server-side Cloudflare Worker calls the OpenAI Responses API with a strict component schema and `store: false`. Complete components render as the JSON streams. A final validated scene replaces the partial scene. Epochs prevent late responses from restoring cleared content.
+Browser speech recognition produces interim and final transcript updates. The single-request queue coalesces new speech with a maximum wait, allows the current model response to finish, and then processes the latest transcript. A server-side Cloudflare Worker calls the OpenAI Responses API with a strict component schema and `store: false`. Complete components render as the JSON streams. A final validated scene commits the partial scene. Epochs prevent late responses from restoring cleared content or shifting attention to a previous discussion.
+
+The model chooses `update`, `focus`, or `hold` in one streaming request. It receives the current diagram, the latest transcript change and up to 2,400 characters of preceding context. It can ignore chatter/repetition, direct attention to existing concepts, or revise the picture while preserving IDs and unaffected ideas. The prompt explicitly preserves negation, corrections, conditions, tentative proposals and meaningful short replies. Only pure vocal fillers such as “um, uh” are skipped locally; the original transcript stays intact. Older open tabs retain the original scene response format.
+
+The SVG renderer keeps keyed components and connections between updates. New concepts gently appear, connections draw in, and layout changes interpolate existing positions and camera size. The model's current concepts receive a warm highlight; while listening, a subtle pulse and moving ink on the relevant connection indicate the active thread. Chatter and focus-only responses do not rebuild the diagram or add undo entries. Reduced-motion preferences disable movement, and SVG export settles layout into a static, readable diagram.
 
 The live path has no regex parser or automatic fake visual fallback. Sample diagrams are explicitly labeled prepared examples. No configured model returns an actionable setup state.
 
@@ -42,3 +46,5 @@ Tests cover the request queue under continuous speech, stale-response isolation,
 API documentation: https://developers.openai.com/api/docs/guides/structured-outputs and https://developers.openai.com/api/docs/guides/streaming-responses
 
 Run `npm run test:app-connection` for the independent desktop/phone regression against the real SQLite-backed credential handler and mocked provider.
+
+Run `npm run test:living-canvas` for the Chromium regression covering persistent DOM identity, animated entrances and layout, local filler skipping, semantic holds, focus, corrections, reduced motion, mobile attention, undo, and static SVG export.

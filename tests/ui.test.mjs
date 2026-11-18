@@ -9,8 +9,9 @@ class Element {
     this.classList = { add: name => this.classes.add(name), toggle: (name, force) => { const next = force ?? !this.classes.has(name); if (next) this.classes.add(name); else this.classes.delete(name); return next; }, remove: name => this.classes.delete(name), contains: name => this.classes.has(name) };
   }
   setAttribute(key, value) { this.attributes[key] = String(value); }
-  append(...children) { this.children.push(...children); }
-  replaceChildren(...children) { this.children = children; }
+  append(...children) { for (const child of children) { child.remove(); child.parentElement = this; this.children.push(child); } }
+  remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(child => child !== this); this.parentElement = null; }
+  replaceChildren(...children) { for (const child of [...this.children]) child.remove(); this.append(...children); }
   addEventListener(type, handler) { this.listeners[type] = handler; }
   cloneNode() { return this; }
   click() { return this.onclick?.({ preventDefault() {} }); }

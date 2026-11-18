@@ -1,10 +1,12 @@
 export class LiveEngine {
-  constructor({ generate, onState = () => {}, onScene = () => {}, now = () => Date.now(), schedule = (handler, delay) => globalThis.setTimeout(handler, delay), cancel = id => globalThis.clearTimeout(id), debounce = 350, maxWait = 1200 }) {
-    Object.assign(this, { generate, onState, onScene, now, schedule, cancel, debounce, maxWait });
+  constructor({ generate, onState = () => {}, onScene = () => {}, onFocus = () => {}, now = () => Date.now(), schedule = (handler, delay) => globalThis.setTimeout(handler, delay), cancel = id => globalThis.clearTimeout(id), debounce = 350, maxWait = 1200 }) {
+    Object.assign(this, { generate, onState, onScene, onFocus, now, schedule, cancel, debounce, maxWait });
     this.epoch = 0; this.latest = ''; this.pendingSince = null; this.timer = null; this.active = null;
   }
   submit(text) {
-    this.latest = text.trim();
+    const latest = text.trim();
+    if (latest === this.latest) return;
+    this.latest = latest;
     if (!this.latest) { this.reset(); return; }
     if (this.pendingSince === null) this.pendingSince = this.now();
     if (this.active) { this.onState('queued'); return; }
@@ -23,9 +25,9 @@ export class LiveEngine {
     this.onState('generating');
     try {
       const scene = await this.generate(text, controller.signal, partial => {
-        if (this.epoch === epoch && this.active === active) this.onScene(partial, { partial: true });
+        if (this.epoch === epoch && this.active === active) this.deliver(partial, true);
       });
-      if (this.epoch === epoch && this.active === active) { this.onScene(scene, { partial: false }); this.onState('ready'); }
+      if (this.epoch === epoch && this.active === active) this.onState(this.deliver(scene, false));
     } catch (error) {
       if (this.epoch === epoch && error.name !== 'AbortError') { this.onState('error', error); this.pendingSince = null; this.latest = text; }
     } finally {
@@ -35,9 +37,16 @@ export class LiveEngine {
       }
     }
   }
+  deliver(value, partial) {
+    if (!value || value.action === 'hold') return 'held';
+    if (value.action === 'focus') { if (!partial) this.onFocus(value.focusIds); return 'focused'; }
+    this.onScene(value.action === 'update' ? value.scene : value, { partial, focusIds: value.focusIds || [] });
+    return 'ready';
+  }
   reset() {
     this.epoch++; this.cancel(this.timer); this.timer = null;
     this.active?.controller.abort(); this.active = null; this.latest = ''; this.pendingSince = null;
+    this.onState('idle');
   }
 }
 
