@@ -3,7 +3,7 @@ import { LiveEngine, consumeResponses } from './live-engine.mjs';
 
 const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
 const empty = () => ({ title: 'Untitled thought', type: 'flow', nodes: [], edges: [] });
-let scene = empty(), committed = empty(), layout = 'auto', history = [], sessionKey = '', serverReady = false, model = 'gpt-4.1-mini';
+let scene = empty(), committed = empty(), layout = 'auto', history = [], sessionKey = '', serverReady = false, connectionSource = 'none', model = 'gpt-4.1-mini';
 let demoTimer = null, listening = false, recognition, speechBase = '', sessionFinal = '', speechActive = false, restarting = null, restartOnEnd = false;
 let modelError = false, connectionBusy = false, connectionAttempt = 0, connectionController = null, connectionFocus = null;
 let sampleMode = false, generationStart = 0, firstComponent = false, fitted = { width: 1100, height: 660 }, zoom = 1;
@@ -227,6 +227,8 @@ function openConnection() {
   document.body.classList.add('connection-open');
   $('connection-feedback').hidden = true;
   if (sessionKey && !serverReady) $('key').value = sessionKey;
+  $('disconnect').textContent = connectionSource === 'browser' ? 'Forget this browser' : 'Clear session key';
+  $('key').placeholder = serverReady ? 'Saved connection' : 'Your API key';
   (serverReady ? $('connect') : $('key')).focus();
 }
 function closeConnection() {
@@ -254,17 +256,17 @@ async function connectModel(event) {
   connectionFeedback('Checking your API key, model access, and available credit…', 'checking');
   let connectionVerified = false;
   try {
-    const response = await fetch('/api/connection', { method: 'POST', signal: checkController.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionKey: key, model: selectedModel }) });
+    const response = await fetch('/api/connection', { method: 'POST', credentials: 'same-origin', signal: checkController.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionKey: key, model: selectedModel }) });
     const result = await response.json().catch(() => { throw Error('The connection service returned an unreadable response. Reload the page and try again.'); });
     if (attempt !== connectionAttempt) return;
     if (!response.ok || result.connected !== true) throw Error(result.error || 'The model connection could not be verified. Try again.');
     connectionVerified = true;
     connectionController = null;
-    engine.reset(); modelError = false; sessionKey = key; $('key').value = ''; model = result.model || selectedModel;
+    engine.reset(); modelError = false; serverReady = result.remembered === true || serverReady; connectionSource = result.connectionSource || connectionSource; sessionKey = result.remembered ? '' : key; $('key').value = ''; model = result.model || selectedModel;
     $('mode').textContent = 'AI connected · ' + model; document.body.dataset.model = 'connected';
     setConnectionBusy(false); closeConnection();
     $('model-notice').hidden = false; $('model-notice').dataset.state = 'success';
-    $('model-message').textContent = 'Connected to ' + model + '. Start listening or type an idea to generate a diagram.';
+    $('model-message').textContent = result.remembered ? 'Connected. This browser will remember your model.' : 'Connected to ' + model + '. Start listening or type an idea to generate a diagram.';
     $('setup-model').textContent = 'Model settings'; $('retry').hidden = true;
     $('render-status').textContent = sampleMode ? 'MODEL CONNECTED · SAMPLE DIAGRAM DISPLAYED' : 'MODEL CONNECTED · READY TO LISTEN';
     if (!sampleMode && $('transcript').value.trim()) updateTranscript(); else if (!scene.nodes.length) render(empty());
@@ -292,12 +294,18 @@ $('config').addEventListener('keydown', event => {
 });
 $('connect').onclick = connectModel;
 $('connection-form').addEventListener('submit', connectModel);
-$('disconnect').onclick = () => {
-  engine.reset(); modelError = false; sessionKey = ''; $('key').value = ''; closeConnection();
-  $('mode').textContent = serverReady ? 'Server model ready · ' + model : 'Model setup required';
-  $('model-notice').hidden = serverReady;
-  $('model-notice').dataset.state = '';
-  $('model-message').textContent = 'Connect a model to interpret free-form speech. Prepared samples remain available.';
+$('disconnect').onclick = async () => {
+  engine.reset();
+  try {
+    const response = await fetch('/api/connection', { method: 'DELETE', credentials: 'same-origin' });
+    if (!response.ok) throw Error();
+    const result = await response.json();
+    serverReady = result.configured; connectionSource = result.connectionSource || 'none'; model = result.model || 'gpt-4.1-mini';
+  } catch { connectionFeedback('The saved connection could not be removed. Try again.'); return; }
+  modelError = false; sessionKey = ''; $('key').value = ''; closeConnection();
+  $('mode').textContent = serverReady ? 'Model remembered · ' + model : 'Model setup required';
+  $('model-notice').hidden = serverReady; $('model-notice').dataset.state = '';
+  $('model-message').textContent = 'Connect your model to begin.';
   $('setup-model').textContent = 'Connect model'; document.body.dataset.model = serverReady ? 'connected' : 'missing';
 };
 $('retry').onclick = () => { modelError = false; engine.reset(); updateTranscript(); };
@@ -412,15 +420,15 @@ if (Speech) {
   $('status').textContent = 'Try Chrome or Edge for microphone input, or type below.';
 }
 render(scene);
-fetch('/api/config').then(response => { if (!response.ok) throw Error(); return response.json(); }).then(config => {
-  serverReady = config.configured; document.body.dataset.model = sessionKey || serverReady ? 'connected' : 'missing'; model = config.model; $('model').value = model;
+fetch('/api/config', { credentials: 'same-origin' }).then(response => { if (!response.ok) throw Error(); return response.json(); }).then(config => {
+  serverReady = config.configured; connectionSource = config.connectionSource || (serverReady ? 'server' : 'none'); document.body.dataset.model = sessionKey || serverReady ? 'connected' : 'missing'; model = config.model; $('model').value = model;
   $('model').disabled = serverReady || connectionBusy; $('key').disabled = serverReady || connectionBusy;
-  if (!sessionKey) $('mode').textContent = serverReady ? 'Server model ready · ' + model : 'Model setup required';
+  if (!sessionKey) $('mode').textContent = serverReady ? 'Model remembered · ' + model : 'Model setup required';
   if (!sampleMode && !sessionKey) {
     $('render-status').textContent = serverReady ? 'MODEL READY' : 'MODEL SETUP REQUIRED';
     $('model-notice').hidden = serverReady;
   }
-  $('connection-help').textContent = serverReady ? 'A server model is configured. You can use it without entering a key.' : 'Server model access is not configured. An API key connects this session.';
+  $('connection-help').textContent = serverReady ? (connectionSource === 'browser' ? 'Your model is remembered on this browser. No key entry needed.' : 'A server model is configured. No key entry needed.') : 'Connect once. This browser will remember your model.';
   if (!scene.nodes.length) render(scene);
   if (!sampleMode && $('transcript').value.trim()) updateTranscript();
 }).catch(() => { $('mode').textContent = 'Model service unavailable'; document.body.dataset.model = 'error'; $('model-notice').hidden = false; $('model-message').textContent = 'The model service could not be reached. Reload or try again shortly.'; });

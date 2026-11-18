@@ -16,10 +16,11 @@ for (const name of fs.readdirSync('client/fonts')) {
   else if (name.endsWith('.txt')) files['/fonts/' + name] = { type: 'text/plain; charset=utf-8', content: fs.readFileSync('client/fonts/' + name, 'utf8') };
 }
 let shared = fs.readFileSync('client/scene.mjs', 'utf8').replace(/^export /gm, '');
-let worker = fs.readFileSync('worker/index.mjs', 'utf8').replace(/^import .*?;\n/, '');
+const credentialStore = fs.readFileSync('worker/connection-store.mjs', 'utf8').replace(/^export /gm, '');
+let worker = fs.readFileSync('worker/index.mjs', 'utf8').replace(/^import .*?;\n/gm, '');
 fs.rmSync('dist', { recursive: true, force: true });
 fs.mkdirSync('dist/server', { recursive: true });
 fs.mkdirSync('dist/.openai', { recursive: true });
-fs.writeFileSync('dist/server/index.js', shared + '\nconst ASSETS = ' + JSON.stringify(files) + ';\n' + worker);
+fs.writeFileSync('dist/server/index.js', shared + '\n' + credentialStore + '\nconst ASSETS = ' + JSON.stringify(files) + ';\n' + worker);
 fs.writeFileSync('dist/.openai/hosting.json', JSON.stringify(manifest));
 console.log('Built Worker with embedded client assets.');

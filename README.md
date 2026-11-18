@@ -18,9 +18,11 @@ Configure `OPENAI_API_KEY` as a Sites runtime secret using the OpenAI Developers
 
 The Model connection panel runs a small non-streaming model request when Connect is pressed. It shows a checking state, validates model access, and reports rejected keys, quota/billing errors, and network failures beside the button. The panel is rendered in the page and does not require native dialog support.
 
-Alternatively, the app accepts a session key held only in browser memory. It is forwarded through the private server to OpenAI and never saved by the app. A server-configured key takes precedence and is never returned to the browser. Usage is billed to the key's account.
+The normal Model connection flow verifies a key once and remembers it for this browser using an AES-GCM encrypted, Secure, HttpOnly cookie. CANVAS_COOKIE_SECRET is a random 32-byte base64 Sites runtime secret used only on the server. The cookie is bound to this exact Site origin, expires after one year without a visit, and is renewed on visits. The actual key is never returned to browser JavaScript or put in source or browser storage APIs. A server-configured OPENAI_API_KEY still takes precedence. Usage is billed to the key’s account.
 
-Sites dispatch enforces the existing owner-only audience. The app must stay private; changing access would require revisiting API authorization and usage limits. There are no app storage bindings or transcript persistence.
+Remembering is per browser/profile, not shared between devices. Model → Forget this browser clears the saved connection. Existing connected tabs automatically migrate their in-memory key after a successful diagram request. Without CANVAS_COOKIE_SECRET, the app retains the previous session-only fallback. No API key or encryption secret is committed to the repository.
+
+Sites dispatch enforces the existing owner-only audience. The app stays private; changing access would require revisiting API authorization and usage limits. There are no app storage bindings or transcript persistence.
 
 ## Build and checks
 
@@ -33,7 +35,7 @@ node scripts/build.mjs
 
 Source assets live in `client/`, shared scene validation in `client/scene.mjs`, and the backend in `worker/index.mjs`. The build combines the browser modules into one deferred script, so the controls do not rely on module imports in embedded browsers. The deterministic build embeds the assets into a Worker module at `dist/server/index.js`. Package `.openai/hosting.json` and `dist/` for Sites.
 
-The browser regression uses installed Playwright and Chromium (`CANVAS_CHROMIUM` can override the executable). Run `npm run test:browser` after building. It checks native browser timer behavior, successful connection confirmation, typed and simulated spoken diagram generation, clear, samples, and rejected keys.
+The browser regression uses installed Playwright and Chromium (`CANVAS_CHROMIUM` can override the executable). Run `npm run test:browser` and `npm run test:remember` after building. The latter checks reload, a restored browser session, key invisibility to page scripts, generation without key entry, and Forget. It checks native browser timer behavior, successful connection confirmation, typed and simulated spoken diagram generation, clear, samples, and rejected keys.
 
 Tests cover the request queue under continuous speech, stale-response isolation, fragmented SSE, partial JSON components, model errors, secret handling, graph cycles, scene validation, simulated recognition, and the client-to-model-stream integration. Provider responses are mocked: live model quality and latency require an active API key. Real microphone capture and direct control of the user’s signed-in app tab remain unverified. The Chromium browser regression uses synthetic provider responses; production logs independently confirmed successful real connection checks.
 

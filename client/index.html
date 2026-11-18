@@ -72,12 +72,12 @@
       <h2 id="connection-title">A mind for<br><em>your canvas.</em></h2>
       <p class="connection-intro">Connect your model. The canvas takes it from there.</p>
       <p id="connection-help" class="connection-help">Checking model access…</p>
-      <label for="key">OPENAI API KEY<input id="key" name="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Your session key" aria-describedby="connection-feedback"></label>
+      <label for="key">OPENAI API KEY<input id="key" name="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Your API key" aria-describedby="connection-feedback"></label>
       <label for="model">MODEL<input id="model" value="gpt-4.1-mini" aria-describedby="connection-feedback" required></label>
       <div id="connection-feedback" role="status" aria-live="polite" hidden></div>
       <button id="connect" type="submit" class="primary">Connect model <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
-      <div class="connection-foot"><button id="disconnect" type="button" class="text-control">Clear session key</button><span>Never saved.</span></div>
-      <p class="panel-note">Your key stays in this tab’s memory and is forwarded securely to OpenAI. Connect makes a small test request. API usage is billed to your key’s account.</p>
+      <div class="connection-foot"><button id="disconnect" type="button" class="text-control">Clear session key</button><span>Remembered securely.</span></div>
+      <p class="panel-note">Connect once. Your key is encrypted and remembered on this browser between visits, with no key in the page source. You can forget it here anytime. API usage is billed to your key’s account.</p>
     </form>
   </div>
   <script defer src="app.js"></script>
