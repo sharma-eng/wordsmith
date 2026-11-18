@@ -12,7 +12,7 @@ const { chromium } = require('playwright');
     { id: 'db', label: 'Postgres', kind: 'database', detail: 'Persistent data' }
   ], edges: [{ from: 'client', to: 'api', label: 'Calls' }, { from: 'api', to: 'db', label: 'Writes' }] };
   const expanded = { ...base, nodes: [...base.nodes,
-    { id: 'queue', label: 'Event queue', kind: 'queue', detail: 'Work, when it is ready' },
+    { id: 'queue', label: 'Event queue', kind: 'queue', detail: 'Proposed · If traffic increases' },
     { id: 'worker', label: 'Worker', kind: 'code', detail: 'Processes events' }
   ], edges: [...base.edges, { from: 'api', to: 'queue', label: 'Publishes' }, { from: 'queue', to: 'worker', label: 'Consumes' }] };
   try {
@@ -76,6 +76,8 @@ const { chromium } = require('playwright');
     const before = await page.locator('[data-node="db"]').getAttribute('transform');
     await say(transcript + ' The API publishes to a queue and a worker consumes it.');
     assert.equal(requests.length, 2); assert.equal(await page.locator('[data-node]').count(), 5);
+    assert.equal(await page.locator('[data-node="queue"] .node-shell').getAttribute('stroke-dasharray'), '4 3');
+    assert.match(await page.locator('[data-node="queue"]').textContent(), /PROPOSED/);
     assert.equal(await page.evaluate(() => window.keptAPI === document.querySelector('[data-node="api"]')), true);
     assert.equal(await page.evaluate(() => window.keptDB === document.querySelector('[data-node="db"]')), true);
     await page.waitForTimeout(200);

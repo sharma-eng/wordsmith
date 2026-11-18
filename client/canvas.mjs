@@ -107,18 +107,21 @@ export class CanvasRenderer {
   }
   nodeContent(node, compact) {
     const group = canvasElement('g', { class: 'concept-content' }), color = '#fbfaf6';
+    const proposed = /^Proposed\s*[·:—-]/i.test(node.detail);
+    const outline = proposed ? { 'stroke-dasharray': '4 3' } : {};
     group.append(canvasElement('title', {}, node.label + (node.detail ? ': ' + node.detail : '')));
-    if (node.kind === 'decision') group.append(canvasElement('path', { class: 'node-shell', d: 'M 0 -63 L 113 0 L 0 63 L -113 0 Z', fill: color, stroke: '#c9c3b6', 'stroke-width': 1 }));
+    if (node.kind === 'decision') group.append(canvasElement('path', { class: 'node-shell', d: 'M 0 -63 L 113 0 L 0 63 L -113 0 Z', fill: color, stroke: '#c9c3b6', 'stroke-width': 1, ...outline }));
     else {
       if (node.kind === 'queue') group.append(canvasElement('rect', { x: -99, y: -62, width: 198, height: 107, rx: 10, fill: '#eeebe3', stroke: '#d6d0c4' }));
-      group.append(canvasElement('rect', { class: 'node-shell', x: -105, y: -55, width: 210, height: 110, rx: node.kind === 'database' ? 17 : 4, fill: color, stroke: '#cec8bd', 'stroke-width': 1 }));
+      group.append(canvasElement('rect', { class: 'node-shell', x: -105, y: -55, width: 210, height: 110, rx: node.kind === 'database' ? 17 : 4, fill: color, stroke: '#cec8bd', 'stroke-width': 1, ...outline }));
       if (node.kind === 'database') group.append(canvasElement('ellipse', { cx: 0, cy: -43, rx: 105, ry: 12, fill: '#f3f0e9', stroke: '#cec8bd' }));
     }
-    if (!compact) group.append(canvasElement('text', { x: 0, y: node.kind === 'database' ? -18 : -32, 'text-anchor': 'middle', fill: '#8d8679', 'font-size': 8, 'font-family': 'IBM Plex Mono, monospace', 'letter-spacing': 1.1 }, node.kind.toUpperCase()));
+    if (!compact || proposed) group.append(canvasElement('text', { x: 0, y: node.kind === 'database' ? -18 : -32, 'text-anchor': 'middle', fill: proposed ? '#cb4b31' : '#8d8679', 'font-size': compact ? 10 : 8, 'font-family': 'IBM Plex Mono, monospace', 'letter-spacing': 1.1 }, proposed ? 'PROPOSED' : node.kind.toUpperCase()));
     const labelLines = canvasLines(node.label, compact ? 18 : node.kind === 'decision' ? 17 : 23);
     const base = (node.kind === 'database' ? 7 : 0) - (labelLines.length - 1) * 7;
     labelLines.forEach((line, i) => group.append(canvasElement('text', { x: 0, y: base + i * 17, 'text-anchor': 'middle', fill: '#312e28', 'font-size': compact ? 20 : 16, 'font-family': node.kind === 'code' ? 'monospace' : 'DM Sans, sans-serif', 'font-weight': 500 }, line)));
-    if (!compact && node.detail && node.kind !== 'decision') group.append(canvasElement('text', { x: 0, y: 34, 'text-anchor': 'middle', fill: '#8b8376', 'font-size': 10 }, canvasLines(node.detail, 31, 1)[0]));
+    const detail = proposed ? node.detail.replace(/^Proposed\s*[·:—-]\s*/i, '') : node.detail;
+    if (!compact && detail && node.kind !== 'decision') group.append(canvasElement('text', { x: 0, y: 34, 'text-anchor': 'middle', fill: '#8b8376', 'font-size': 10 }, canvasLines(detail, 31, 1)[0]));
     return group;
   }
   paint(next, { layout = next.type, compact = false, focusIds = [], partial = false } = {}) {
