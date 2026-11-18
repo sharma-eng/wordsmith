@@ -62,6 +62,7 @@ export function renderRichNode(node, compact) {
     group.append(visualElement('circle', { cx: 0, cy: -24, r: 36, fill: palette.wash, stroke: palette.line, ...outline }));
     group.append(visualIcon(node.icon === 'none' ? 'person' : node.icon, -17, -42, 34, palette.ink));
     labelLines.forEach((line, index) => text(line, 0, 34 + index * 20, { 'text-anchor': 'middle', 'font-size': 18, 'font-weight': 500 }));
+    if (detail && labelLines.length === 1) text(visualTextLines(detail, 30, 1)[0], 0, 63, { 'text-anchor': 'middle', 'font-size': 10, fill: '#777b72' });
     if (stateLabel) text(stateLabel, 0, -68, { 'text-anchor': 'middle', 'font-size': 9, fill: '#cb4b31', 'font-family': 'IBM Plex Mono, monospace' });
     return group;
   }
@@ -108,6 +109,9 @@ export function renderRichNode(node, compact) {
   const font = serif ? 25 : 18;
   const baseline = iconY + 43;
   labelLines.forEach((line, index) => text(line, left + 20, baseline + index * (serif ? 25 : 21), { 'font-size': font, 'font-family': serif ? 'Instrument Serif, Georgia, serif' : dark ? 'IBM Plex Mono, monospace' : 'DM Sans, sans-serif', fill: dark ? '#f6f4ec' : '#30332e', 'font-weight': serif ? 400 : 500 }));
-  if (detail && labelLines.length === 1) text(visualTextLines(detail, Math.floor((w - 40) / 5.3), 1)[0], left + 20, h / 2 - 17, { 'font-size': compact ? 11 : 10, fill: dark ? '#b5c5c4' : '#777b72' });
+  if (detail && labelLines.length === 1) {
+    const detailLines = visualTextLines(detail, Math.floor((w - 40) / (compact ? 5.8 : 5.3)), 2);
+    detailLines.forEach((line, index) => text(line, left + 20, h / 2 - (detailLines.length === 2 ? 30 : 17) + index * 14, { 'font-size': compact ? 11 : 10, fill: dark ? '#b5c5c4' : '#777b72' }));
+  }
   return group;
 }
