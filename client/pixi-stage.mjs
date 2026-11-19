@@ -34,7 +34,7 @@ export class PixiStage {
       if (!this.ready) return;
       document.body.dataset.renderer = 'pixi';
       this.app.ticker.maxFPS = 60; this.app.ticker.add(ticker => this.update(Math.min(.05, ticker.deltaMS / 1000)));
-      this.observer = new ResizeObserver(() => { this.resize(); this.invalidate(); }); this.observer.observe(this.host);
+      this.observer = new ResizeObserver(() => { this.resize(); this.invalidate(); }); this.observer.observe(this.host); this.observer.observe(this.svg);
       document.addEventListener('visibilitychange', () => { if (document.hidden) this.app.ticker.stop(); else this.invalidate(); });
       this.surface.addEventListener('webglcontextlost', event => { event.preventDefault(); this.fallback(); });
       this.invalidate();
