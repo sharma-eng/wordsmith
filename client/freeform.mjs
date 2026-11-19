@@ -8,7 +8,7 @@ export const freeformPrimitiveSchema = {
   properties: {
     id: { type: 'string' }, kind: { type: 'string', enum: ['rect', 'ellipse', 'path', 'text'] },
     x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number' }, height: { type: 'number' },
-    path: { type: 'string' }, text: { type: 'string' }, fill: { type: 'string' }, stroke: { type: 'string' },
+    path: { type: 'string' }, text: { type: 'string' }, fill: { type: 'string', pattern: '^(?:none|#[0-9A-Fa-f]{6})$' }, stroke: { type: 'string', pattern: '^(?:none|#[0-9A-Fa-f]{6})$' },
     strokeWidth: { type: 'number' }, opacity: { type: 'number' }, fontSize: { type: 'number' },
     fontFamily: { type: 'string', enum: ['sans', 'serif', 'mono'] }, rotation: { type: 'number' },
     motion: { type: 'string', enum: ['none', 'pulse', 'float'] }
@@ -17,9 +17,8 @@ export const freeformPrimitiveSchema = {
 export const freeformDrawingSchema = {
   type: 'object', additionalProperties: false,
   properties: {
-    id: { type: 'string' }, label: { type: 'string' }, description: { type: 'string' },
-    x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number' }, height: { type: 'number' },
-    primitives: { type: 'array', items: freeformPrimitiveSchema }
+    id: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number' }, height: { type: 'number' },
+    primitives: { type: 'array', items: freeformPrimitiveSchema }, label: { type: 'string' }, description: { type: 'string' }
   }, required: ['id', 'label', 'description', 'x', 'y', 'width', 'height', 'primitives']
 };
 export const freeformDecisionSchema = {
@@ -248,6 +247,10 @@ export function partialFreeformDecision(text, previous) {
         try {
           const metadata = JSON.parse(slices.open.slice(0, primitives.keyStart) + '"primitives":[]}');
           const old = previous?.drawings?.find(d => d.id === metadata.id), merged = new Map((old?.primitives || []).map(p => [p.id, p]));
+          // Geometry can stream before prose metadata. The provisional label
+          // belongs only to the non-visible scope title, never a text mark.
+          if (!Object.prototype.hasOwnProperty.call(metadata, 'label')) metadata.label = old?.label ?? 'Drawing';
+          if (!Object.prototype.hasOwnProperty.call(metadata, 'description')) metadata.description = old?.description ?? '';
           for (const primitive of complete) merged.set(primitive.id, primitive);
           let drawing; try { drawing = validateFreeformDrawing({ ...metadata, primitives: [...merged.values()] }); } catch { drawing = validateFreeformDrawing({ ...metadata, primitives: complete }); }
           drawings.push(drawing);

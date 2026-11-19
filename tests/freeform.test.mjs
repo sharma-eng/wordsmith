@@ -21,10 +21,20 @@ test('freeform strict schemas use required bounded declarative fields without ex
     assert.equal(schema.additionalProperties, false); assert.deepEqual(new Set(schema.required), new Set(Object.keys(schema.properties)));
   }
   assert.deepEqual(freeformPrimitiveSchema.properties.kind.enum, ['rect', 'ellipse', 'path', 'text']);
+  assert.deepEqual(Object.keys(freeformDrawingSchema.properties), ['id', 'x', 'y', 'width', 'height', 'primitives', 'label', 'description']);
   assert.deepEqual(validateFreeformDrawing(mountain()), mountain());
   const scene = sceneWithMountain();
   assert.equal(scene.type, 'freeform'); assert.equal(scene.nodes[0].id, 'mountain');
   assert.equal(scene.nodes[0].label, mountain().label); assert.deepEqual(scene.edges, []);
+});
+
+test('strict provider schemas require explicit plain colors while the validator keeps safe older-color compatibility', () => {
+  for (const schema of [freeformDecisionSchema.properties.drawings.items.properties.primitives.items, freeformRefinementSchema.properties.primitives.items]) for (const name of ['fill', 'stroke']) {
+    const pattern = new RegExp(schema.properties[name].pattern);
+    for (const color of ['none', '#123456', '#ABCdef']) assert.equal(pattern.test(color), true, color);
+    for (const color of ['', '#abc', 'black', 'white', 'transparent', 'rgb(1,2,3)', 'red', 'url(x)']) assert.equal(pattern.test(color), false, color);
+  }
+  assert.equal(validateFreeformPrimitive(mark('old-rgb', 'rect', { width: 20, height: 20, fill: 'rgb(1,2,3)' })).fill, '#010203');
 });
 
 test('main updates merge changed scopes, preserve untouched objects and remove only explicit scope IDs', () => {
@@ -54,6 +64,23 @@ test('the first complete primitive paints while its drawing array and whole resp
   assert.equal(next.scene.drawings[0].primitives[0].id, 'sun');
   const beforePrimitiveCloses = serialized.slice(0, end - 1);
   assert.equal(partialFreeformDecision(beforePrimitiveCloses, empty()), null);
+});
+
+test('geometry-first streaming paints before label and description without weakening final metadata validation', () => {
+  const drawing = mountain(), geometryFirst = { id: drawing.id, x: drawing.x, y: drawing.y, width: drawing.width, height: drawing.height, primitives: drawing.primitives, label: drawing.label, description: drawing.description };
+  const serialized = JSON.stringify(decision([geometryFirst])), first = JSON.stringify(drawing.primitives[0]), end = serialized.indexOf(first) + first.length, prefix = serialized.slice(0, end);
+  assert.equal(prefix.includes('"label"'), false); assert.equal(prefix.includes('"description"'), false); assert.throws(() => JSON.parse(prefix));
+  const fresh = partialFreeformDecision(prefix, empty());
+  assert.equal(fresh.scene.drawings[0].primitives.length, 1); assert.equal(fresh.scene.drawings[0].label, 'Drawing'); assert.equal(fresh.scene.drawings[0].description, '');
+  assert.equal(fresh.scene.drawings[0].primitives.some(p => p.kind === 'text'), false, 'Provisional scope metadata cannot fabricate visible words');
+  const changed = { ...geometryFirst, primitives: geometryFirst.primitives.map(p => p.id === 'sun' ? { ...p, fill: '#cb4b31' } : p) }, changedText = JSON.stringify(decision([changed])), changedFirst = JSON.stringify(changed.primitives[0]);
+  const prior = partialFreeformDecision(changedText.slice(0, changedText.indexOf(changedFirst) + changedFirst.length), sceneWithMountain());
+  assert.equal(prior.scene.drawings[0].label, drawing.label); assert.equal(prior.scene.drawings[0].description, drawing.description); assert.equal(prior.scene.drawings[0].primitives.length, 3);
+  assert.equal(prior.scene.drawings[0].primitives[0].fill, '#cb4b31');
+  const incomplete = { id: drawing.id, x: drawing.x, y: drawing.y, width: drawing.width, height: drawing.height, primitives: drawing.primitives };
+  assert.throws(() => validateFreeformDrawing(incomplete)); assert.throws(() => validateFreeformScene({ title: '', type: 'freeform', drawings: [incomplete] })); assert.throws(() => applyFreeformDecision(decision([incomplete]), empty()));
+  assert.equal(partialFreeformDecision(JSON.stringify(decision([incomplete])), empty()), null, 'A completed but invalid drawing is not accepted as a provisional prefix');
+  assert.deepEqual(applyFreeformDecision(decision([geometryFirst]), empty()).scene.drawings[0], drawing);
 });
 
 test('fragmented JSON handles braces and escaped strings and does not erase unfinished past primitives', () => {
