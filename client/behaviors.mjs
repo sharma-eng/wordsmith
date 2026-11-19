@@ -94,7 +94,7 @@ export class BehaviorWorld {
     const accumulation = this.scene.behaviors?.find(b => b.kind === 'accumulate' && b.targets.includes(buffer));
     const parallel = this.scene.behaviors?.find(b => b.kind === 'parallel' && b.targets.some(id => d.targets.includes(id)));
     const state = ['proposed', 'paused'].includes(d.state) ? d.state : accumulation?.state || d.state;
-    return { buffer, buffered: !!d.via || !!accumulation || d.state === 'congested', state, parallel };
+    return { buffer, buffered: !!d.via || !!accumulation, state, parallel };
   }
   step(seconds) {
     const dt = Math.min(.1, Math.max(0, seconds)); this.time += dt;

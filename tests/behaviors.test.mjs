@@ -21,8 +21,12 @@ test('the same flow and waiting work survive queue insertion, then drain under p
 
 test('corrections remove obsolete buffers and a clear cannot retain animated work', () => {
   const world = new BehaviorWorld(); world.reconcile(stages[1]); advance(world, 4);
-  world.reconcile({ ...stages[0], behaviors: [ { ...stages[0].behaviors[0], state: 'running' } ] });
-  assert.equal(world.snapshot()[0].waiting, 0); assert.equal(world.snapshot()[0].outgoing, 0);
+  for (const state of ['running', 'congested']) {
+    world.reconcile({ ...stages[0], behaviors: [ { ...stages[0].behaviors[0], state } ] }); advance(world, 4);
+    assert.equal(world.snapshot()[0].waiting, 0, 'An unbuffered direct route cannot recreate a removed backlog');
+    assert.equal(world.snapshot()[0].outgoing, 0);
+    assert.ok(world.snapshot()[0].incoming > 0, 'Direct requests continue moving');
+  }
   world.clear(); advance(world, 10); assert.deepEqual(world.snapshot(), []);
 });
 
