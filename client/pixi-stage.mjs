@@ -1,6 +1,7 @@
 import { BehaviorWorld, behaviorPath } from './behaviors.mjs';
 import { ExplanationWorld, chartDomain, transformationPair } from './explanations.mjs';
 import { renderExplanationNode } from './explanation-components.mjs';
+import { rasterizeDrawing, waitForQualityCapture, QualityCaptureError } from './quality-capture.mjs';
 
 const pixiStyleKeys = ['fill', 'stroke', 'stroke-width', 'fill-opacity', 'stroke-opacity', 'font-family', 'font-size', 'font-weight', 'letter-spacing', 'text-anchor', 'stroke-linecap', 'stroke-linejoin'];
 const pixiNumber = (element, name, fallback = 0) => Number(element.getAttribute(name) ?? fallback);
@@ -51,6 +52,11 @@ export class PixiStage {
     if (Math.abs(width - this.app.screen.width) > .5 || Math.abs(height - this.app.screen.height) > .5) this.app.renderer.resize(width, height);
   }
   invalidate() { this.dirty = true; if (this.ready && !document.hidden) this.app.ticker.start(); }
+  async captureDrawing(drawing, { signal } = {}) {
+    await waitForQualityCapture(this.initializing, signal);
+    if (!this.ready || !this.P || !this.app?.renderer) throw new QualityCaptureError('Scoped GPU image capture is unavailable.');
+    return rasterizeDrawing({ drawing, PIXI: this.P, renderer: this.app.renderer, convert: element => this.convert(element), signal });
+  }
   clearChildren(container) { for (const child of container.removeChildren()) child.destroy({ children: true }); }
   transform(element, object) {
     const source = element.getAttribute('transform'); if (!source) return;

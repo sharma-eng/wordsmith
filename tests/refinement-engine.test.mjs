@@ -136,3 +136,115 @@ test('activity callbacks can pause immediately without starting an already cance
     onActivity: activity => { if (activity.state === 'working') engine.setPaused(true); } });
   engine.commitMain(scene(drawing('a'))); assert.equal(calls.length, 0); assert.equal(engine.activeCount, 0); assert.equal(time.pendingTimers, 0); engine.destroy();
 });
+
+test('rejected image candidates never commit and the next bounded repair receives the visual critique', async () => {
+  const f = fixture({ concurrency: 1, maxPasses: 3, reviewedOnly: true }); const original = drawing('a');
+  f.engine.commitMain(scene(original)); const first = f.calls[0];
+  const candidate = { ...original, x: 70 };
+  assert.equal(first.feedback, null);
+  assert.equal(first.onPartial(f.response(first, candidate)), false, 'Even an accidental early callback cannot reveal an unreviewed candidate');
+  for (const phase of ['capturing', 'repairing', 'reviewing']) assert.equal(first.onStage(phase), true);
+  assert.equal(first.onPartial(f.response(first, candidate)), false);
+  const critique = { verdict: 'repair', issues: [{ area: 'label', problem: 'The label overlaps the connector.', fix: 'Move it below the path.' }] };
+  first.resolve({ action: 'retry', scope_id: first.scope_id, base_version: first.base_version, feedback: critique, visual_review: { verdict: 'repair' } }); await tick();
+  assert.equal(f.changes.length, 0); assert.equal(f.engine.scopes.get('a').scope, original);
+  assert.equal(f.calls.length, 2); const repair = f.calls[1];
+  assert.equal(repair.scope, original); assert.deepEqual(repair.feedback, critique); assert.deepEqual(repair.context.visual_findings, critique);
+  critique.issues[0].problem = 'mutated externally'; assert.notEqual(f.engine.scopes.get('a').feedback.issues[0].problem, 'mutated externally');
+  const accepted = { ...original, x: 20 };
+  repair.onStage('capturing'); repair.onStage('repairing'); repair.onStage('reviewing');
+  repair.resolve({ ...f.response(repair, accepted), stop_after_accept: true, visual_review: { verdict: 'accept' } }); await tick();
+  assert.equal(f.changes.length, 1); assert.equal(f.engine.scopes.get('a').scope, accepted); assert.equal(f.engine.scopes.get('a').feedback, null);
+  assert.equal(f.calls.length, 2, 'An approved final repair does not consume the third pass'); assert.equal(f.engine.activeCount, 0);
+  assert.deepEqual(f.activities.filter(a => ['capturing', 'repairing', 'reviewing'].includes(a.state)).map(a => a.state), ['capturing', 'repairing', 'reviewing', 'capturing', 'repairing', 'reviewing']);
+  assert.equal(f.activities.filter(a => a.state === 'progress').length, 1, 'Only the accepted image produces visible progress');
+  f.engine.destroy();
+});
+
+test('a main correction or reset rejects stale visual findings as well as stale patches and phases', async () => {
+  const f = fixture({ concurrency: 1, reviewedOnly: true, maxPasses: 3 }); f.engine.commitMain(scene(drawing('a', 'three workers'))); const old = f.calls[0];
+  old.onStage('capturing'); old.onStage('repairing'); f.engine.setMainBusy(true);
+  f.engine.commitMain(scene(drawing('a', 'two workers')), { changedIds: ['a'] });
+  const eventCount = f.activities.length;
+  assert.equal(old.onStage('reviewing'), false);
+  old.resolve({ action: 'retry', scope_id: 'a', base_version: old.base_version, feedback: { problem: 'Restore three workers.' }, visual_review: { verdict: 'accept', needs_more: true } }); await tick();
+  assert.equal(f.activities.length, eventCount); assert.equal(f.engine.scopes.get('a').feedback, null); assert.equal(f.calls.length, 1);
+  f.engine.setMainBusy(false); const current = f.calls[1];
+  assert.equal(current.feedback, null); assert.equal(current.scope.description, 'two workers');
+  f.engine.reset(); f.engine.setMainBusy(true); f.engine.commitMain(scene(drawing('a', 'new discussion')));
+  current.resolve({ action: 'retry', scope_id: 'a', base_version: current.base_version, feedback: { problem: 'Old discussion findings.' }, visual_review: { verdict: 'reject' } }); await tick();
+  assert.equal(f.engine.scopes.get('a').feedback, null); assert.equal(f.calls.length, 2);
+  f.engine.setMainBusy(false); assert.equal(f.calls[2].scope.description, 'new discussion'); assert.equal(f.calls[2].feedback, null);
+  f.engine.destroy();
+});
+
+test('reviewed workers remain independent and accepted repairs can commit during new main drawing work', async () => {
+  const f = fixture({ reviewedOnly: true, maxPasses: 3 }); f.engine.commitMain(scene(drawing('a'), drawing('b')));
+  const a = f.calls[0], b = f.calls[1]; a.onStage('capturing'); b.onStage('repairing'); f.engine.setMainBusy(true);
+  a.resolve({ action: 'retry', scope_id: a.scope_id, base_version: a.base_version, feedback: { issue: 'Improve curve spacing.' }, visual_review: { verdict: 'repair' } }); await tick();
+  assert.equal(f.calls.length, 2); assert.equal(b.signal.aborted, false);
+  assert.equal(b.onStage('reviewing'), true);
+  b.resolve({ ...f.response(b, { ...b.scope, x: 30 }), stop_after_accept: true, visual_review: { verdict: 'accept' } }); await tick();
+  assert.equal(f.changes.length, 1); assert.equal(f.changes[0].scope_id, 'b'); assert.equal(f.calls.length, 2);
+  f.engine.setMainBusy(false); assert.equal(f.calls.length, 3); assert.equal(f.calls[2].scope_id, 'a'); assert.deepEqual(f.calls[2].feedback, { issue: 'Improve curve spacing.' });
+  f.engine.destroy();
+});
+
+test('the whole capture-repair-review pipeline shares one cancellable deadline and cumulative budget', async () => {
+  const f = fixture({ concurrency: 1, reviewedOnly: true, maxPasses: 3, maxMs: 90000, deadlineMs: 60000 }); f.engine.commitMain(scene(drawing('a')));
+  const first = f.calls[0]; first.onStage('capturing'); f.time.advance(1000); first.onStage('repairing'); f.time.advance(40000); first.onStage('reviewing');
+  f.time.advance(19000); assert.equal(first.signal.aborted, true); assert.equal(f.engine.activeCount, 0);
+  assert.equal(first.onStage('reviewing'), false); first.resolve({ ...f.response(first, { ...first.scope, x: 90 }), stop_after_accept: true, visual_review: { verdict: 'accept' } }); await tick();
+  assert.equal(f.changes.length, 0); assert.equal(f.calls.length, 1); assert.equal(f.engine.snapshot().scopes[0].spentMs, 60000); f.engine.destroy();
+  const g = fixture({ concurrency: 1, reviewedOnly: true, maxPasses: 3, maxMs: 90000, deadlineMs: 60000 }); g.engine.commitMain(scene(drawing('b')));
+  const attempt = g.calls[0]; attempt.onStage('repairing'); g.time.advance(50000);
+  attempt.resolve({ action: 'retry', scope_id: attempt.scope_id, base_version: attempt.base_version, feedback: { issue: 'Not yet clear.' }, visual_review: { verdict: 'repair' } }); await tick();
+  const retry = g.calls[1]; retry.onStage('reviewing'); g.time.advance(40000);
+  assert.equal(retry.signal.aborted, true); assert.equal(g.engine.snapshot().scopes[0].spentMs, 90000); assert.equal(g.calls.length, 2); g.engine.destroy();
+});
+
+test('quality feedback and quality budgets stay bounded, and wrong revision verdicts cannot restart a scope', async () => {
+  const f = fixture({ concurrency: 1, reviewedOnly: true }); f.engine.commitMain(scene(drawing('a'))); const first = f.calls[0];
+  const huge = { issues: Array.from({ length: 30 }, () => ({ problem: '"\\'.repeat(3000), fix: 'x'.repeat(10000) })) };
+  first.resolve({ action: 'retry', scope_id: first.scope_id, base_version: first.base_version, feedback: huge, visual_review: { verdict: 'repair' } }); await tick();
+  assert.ok(JSON.stringify(f.calls[1].feedback).length <= 8000); assert.equal(f.engine.scopes.get('a').scope.description, 'a'); f.engine.destroy();
+  const g = fixture({ concurrency: 1, reviewedOnly: true }); g.engine.commitMain(scene(drawing('b'))); const call = g.calls[0];
+  call.resolve({ action: 'retry', scope_id: call.scope_id, base_version: call.base_version + 1, feedback: { issue: 'Wrong revision.' }, visual_review: { verdict: 'repair' } }); await tick();
+  assert.equal(g.calls.length, 1); assert.equal(g.engine.scopes.get('b').feedback, null); assert.equal(g.changes.length, 0); g.engine.destroy();
+  const caps = fixture({ maxMs: 1000000, deadlineMs: 1000000 }); assert.equal(caps.engine.maxMs, 180000); assert.equal(caps.engine.deadlineMs, 120000); caps.engine.destroy();
+});
+
+test('a real quality stage automatically disables the legacy partial-stream commit path', async () => {
+  const f = fixture({ concurrency: 1 }); f.engine.commitMain(scene(drawing('a'))); const call = f.calls[0];
+  assert.equal(call.onStage('unknown phase'), false); assert.equal(call.onStage('capturing'), true);
+  assert.equal(call.onPartial(f.response(call, { ...call.scope, x: 80 })), false); assert.equal(f.changes.length, 0);
+  call.onStage('reviewing'); call.resolve({ action: 'done', scope_id: call.scope_id, base_version: call.base_version, visual_review: { verdict: 'accept' } }); await tick();
+  assert.equal(f.calls.length, 1); assert.equal(f.changes.length, 0); f.engine.destroy();
+});
+
+test('reviewed final patches and done verdicts require explicit independent visual acceptance', async () => {
+  for (const action of ['refine', 'done']) for (const verdict of [undefined, 'repair', 'reject']) {
+    const f = fixture({ concurrency: 1, reviewedOnly: true, maxPasses: 3 }); f.engine.commitMain(scene(drawing('a'))); const call = f.calls[0];
+    call.onStage('reviewing');
+    call.resolve({ ...f.response(call, { ...call.scope, x: 300 }, action), ...(verdict ? { visual_review: { verdict } } : {}) }); await tick();
+    assert.equal(f.changes.length, 0, action + ' with ' + verdict + ' is not an approved drawing');
+    assert.equal(f.engine.scopes.get('a').scope.x, 0); assert.equal(f.engine.scopes.get('a').feedback, null);
+    assert.equal(f.calls.length, 1); assert.equal(f.errors.length, 1); f.engine.destroy();
+  }
+  const f = fixture({ concurrency: 1, reviewedOnly: true }); f.engine.commitMain(scene(drawing('b'))); const call = f.calls[0];
+  call.resolve({ action: 'retry', scope_id: call.scope_id, base_version: call.base_version, feedback: { issue: 'Ungated critique.' } }); await tick();
+  assert.equal(f.calls.length, 1); assert.equal(f.changes.length, 0); assert.equal(f.engine.scopes.get('b').feedback, null); f.engine.destroy();
+});
+
+test('an accepted unchanged drawing may retry only when the visual critic explicitly requests more work', async () => {
+  const f = fixture({ concurrency: 1, reviewedOnly: true, maxPasses: 3 }); const original = drawing('a'); f.engine.commitMain(scene(original)); const call = f.calls[0];
+  const critique = { verdict: 'accept', needs_more: true, summary: 'Keep the current picture, but the label spacing can still improve.', findings: ['Separate the label and path.'] };
+  call.resolve({ action: 'retry', scope_id: call.scope_id, base_version: call.base_version, visual_review: critique }); await tick();
+  assert.equal(f.changes.length, 0); assert.equal(f.engine.scopes.get('a').scope, original); assert.equal(f.calls.length, 2);
+  assert.deepEqual(f.calls[1].feedback, critique); assert.equal(f.calls[1].scope, original); f.engine.destroy();
+  for (const needs_more of [false, undefined]) {
+    const g = fixture({ concurrency: 1, reviewedOnly: true }); g.engine.commitMain(scene(drawing('b'))); const done = g.calls[0];
+    done.resolve({ action: 'retry', scope_id: done.scope_id, base_version: done.base_version, visual_review: { verdict: 'accept', ...(needs_more === undefined ? {} : { needs_more }) } }); await tick();
+    assert.equal(g.changes.length, 0); assert.equal(g.calls.length, 1); assert.equal(g.engine.scopes.get('b').feedback, null); assert.equal(g.errors.length, 1); g.engine.destroy();
+  }
+});

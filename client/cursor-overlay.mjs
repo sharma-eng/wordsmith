@@ -17,7 +17,7 @@ export class CursorOverlay {
   setScene(scene) { this.scene = scene; this.draw(); }
   activity(entry) {
     if (!entry.id) return;
-    if (['working', 'progress', 'composing', 'drawing'].includes(entry.state)) this.entries.set(entry.id, { ...this.entries.get(entry.id), ...entry });
+    if (['working', 'progress', 'composing', 'drawing', 'capturing', 'repairing', 'reviewing'].includes(entry.state)) this.entries.set(entry.id, { ...this.entries.get(entry.id), ...entry });
     else this.entries.delete(entry.id);
     this.draw();
   }
@@ -32,7 +32,8 @@ export class CursorOverlay {
     for (const [id, entry] of this.entries) {
       const drawing = this.scene?.drawings?.find(d => d.id === entry.scopeId), point = entry.point || drawingCursorPoint(drawing), color = cursorPalette[id] || cursorPalette.main;
       const group = cursorSVG('g', { 'data-drawing-cursor': id, 'data-cursor-scope': entry.scopeId || '', transform: `translate(${point.x} ${point.y})` });
-      const label = id === 'main' ? entry.state === 'composing' ? 'Main · composing' : 'Main' : `Refine ${id.endsWith('1') ? '1' : '2'}`;
+      const phase = { capturing: 'capture', repairing: 'drawing', reviewing: 'review' }[entry.state];
+      const label = id === 'main' ? entry.state === 'composing' ? 'Main · composing' : 'Main' : `Refine ${id.endsWith('1') ? '1' : '2'}${phase ? ' · ' + phase : ''}`;
       group.append(cursorSVG('path', { d: `M 0 0 L ${13 * scale} ${5 * scale} L ${6 * scale} ${9 * scale} L ${4 * scale} ${16 * scale} Z`, fill: color, stroke: '#f7f5f0', 'stroke-width': scale }));
       group.append(cursorSVG('rect', { x: 14 * scale, y: -14 * scale, width: (label.length * 7 + 14) * scale, height: 23 * scale, rx: 5 * scale, fill: '#f7f5f0', stroke: color, 'stroke-width': .7 * scale }));
       group.append(cursorSVG('text', { x: 21 * scale, y: 2 * scale, fill: color, 'font-family': 'DM Sans, sans-serif', 'font-size': 12 * scale }, label));

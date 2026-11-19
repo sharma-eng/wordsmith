@@ -1,16 +1,45 @@
+// Keep image-review findings useful but small enough for the next repair call.
+// Clone JSON data rather than retaining caller-owned objects or image payloads.
+function boundedRefinementFeedback(value) {
+  if (value === null || value === undefined) return null;
+  let remaining = 6000;
+  const walk = (item, depth) => {
+    if (remaining <= 0 || depth > 5) return null;
+    if (typeof item === 'string') { const text = item.slice(0, Math.min(1200, remaining)); remaining -= text.length; return text; }
+    if (typeof item === 'boolean' || item === null) { remaining -= 5; return item; }
+    if (typeof item === 'number') { remaining -= 24; return Number.isFinite(item) ? item : null; }
+    if (Array.isArray(item)) return item.slice(0, 12).map(child => walk(child, depth + 1));
+    if (typeof item === 'object') {
+      const result = {};
+      for (const [key, child] of Object.entries(item).slice(0, 16)) {
+        if (remaining <= 0) break;
+        if (['__proto__', 'constructor', 'prototype'].includes(key)) continue;
+        const name = key.slice(0, 80); remaining -= name.length;
+        result[name] = walk(child, depth + 1);
+      }
+      return result;
+    }
+    return null;
+  };
+  const result = typeof value === 'string' ? { summary: walk(value, 0) } : walk(value, 0);
+  const encoded = JSON.stringify(result);
+  return encoded.length <= 8000 ? result : { summary: encoded.replace(/["\\\u0000-\u001f]/g, ' ').slice(0, 5900), truncated: true };
+}
+
 // Two scoped model workers refine existing drawings independently of the main
 // speech request. apply() is deliberately synchronous: ownership is checked and
 // a small visual patch commits atomically before a newer correction can win.
 export class RefinementEngine {
-  constructor({ run, apply, onActivity = () => {}, onError = () => {}, clock = () => performance.now(), timers = {}, concurrency = 2, maxPasses = 2, maxMs = 12000, deadlineMs = 15000 } = {}) {
+  constructor({ run, apply, onActivity = () => {}, onError = () => {}, clock = () => performance.now(), timers = {}, concurrency = 2, maxPasses = 2, maxMs = 12000, deadlineMs = 15000, reviewedOnly = false } = {}) {
     if (typeof run !== 'function' || typeof apply !== 'function') throw TypeError('Refinement requires model and patch callbacks.');
     this.run = run; this.apply = apply; this.onActivity = onActivity; this.onError = onError; this.clock = clock;
     this.schedule = timers.setTimeout ? (fn, ms) => timers.setTimeout(fn, ms) : (fn, ms) => globalThis.setTimeout(fn, ms);
     this.unschedule = timers.clearTimeout ? id => timers.clearTimeout(id) : id => globalThis.clearTimeout(id);
     this.concurrency = Math.max(1, Math.min(2, Math.floor(concurrency) || 2));
     this.maxPasses = Math.max(1, Math.min(4, Math.floor(maxPasses) || 2));
-    this.maxMs = Math.max(1, Math.min(60000, Number(maxMs) || 12000));
-    this.deadlineMs = Math.max(1, Math.min(60000, Number(deadlineMs) || 15000));
+    this.maxMs = Math.max(1, Math.min(180000, Number(maxMs) || 12000));
+    this.deadlineMs = Math.max(1, Math.min(120000, Number(deadlineMs) || 15000));
+    this.reviewedOnly = !!reviewedOnly;
     this.scopes = new Map(); this.versions = new Map(); this.active = new Map();
     this.epoch = 0; this.sequence = 0; this.leaseSequence = 0; this.mainBusy = false; this.paused = false; this.cancelled = false; this.destroyed = false; this.pumping = false;
     this.transcript = ''; this.title = '';
@@ -35,7 +64,7 @@ export class RefinementEngine {
       if (!record || changed.has(scope.id)) {
         if (record?.lease) this.stopLease(record.lease, 'superseded');
         const version = (this.versions.get(scope.id) || 0) + 1; this.versions.set(scope.id, version);
-        record = { scope, version, attempts: 0, spentMs: 0, finished: false, lease: null, order: record?.order ?? ++this.sequence, changedAt: ++this.sequence };
+        record = { scope, version, attempts: 0, spentMs: 0, finished: false, lease: null, feedback: null, order: record?.order ?? ++this.sequence, changedAt: ++this.sequence };
         this.scopes.set(scope.id, record);
         this.emit({ id: null, state: 'queued', scopeId: scope.id, label: scope.label || '', baseVersion: version, pass: 0 });
       }
@@ -92,10 +121,10 @@ export class RefinementEngine {
       const aPoint = center(a.scope), bPoint = center(b.scope);
       return Math.hypot(aPoint.x - point.x, aPoint.y - point.y) - Math.hypot(bPoint.x - point.x, bPoint.y - point.y);
     }).slice(0, 4).map(r => ({ id: r.scope.id, label: String(r.scope.label || '').slice(0, 100), description: String(r.scope.description || '').slice(0, 600) }));
-    return { title: this.title, scope_label: record.scope.label || '', scope_description: record.scope.description || '', neighboring_scopes };
+    return { title: this.title, scope_label: record.scope.label || '', scope_description: record.scope.description || '', neighboring_scopes, ...(record.feedback ? { visual_findings: boundedRefinementFeedback(record.feedback) } : {}) };
   }
   launch(record, workerId) {
-    const lease = { token: ++this.leaseSequence, epoch: this.epoch, workerId, scopeId: record.scope.id, version: record.version, record, controller: new AbortController(), startedAt: this.clock(), alive: true, changed: false, timer: null };
+    const lease = { token: ++this.leaseSequence, epoch: this.epoch, workerId, scopeId: record.scope.id, version: record.version, record, controller: new AbortController(), startedAt: this.clock(), alive: true, changed: false, timer: null, reviewedOnly: this.reviewedOnly, stage: null };
     record.attempts++; record.lease = lease; this.active.set(workerId, lease);
     const limit = Math.min(this.deadlineMs, this.maxMs - record.spentMs);
     lease.timer = this.schedule(() => {
@@ -106,9 +135,14 @@ export class RefinementEngine {
     if (!this.valid(lease)) return;
     let result;
     try {
-      result = this.run({ scope: record.scope, scope_id: lease.scopeId, base_version: lease.version, transcript: this.transcript, context: this.contextFor(record), signal: lease.controller.signal, pass: record.attempts, workerId,
+      result = this.run({ scope: record.scope, scope_id: lease.scopeId, base_version: lease.version, transcript: this.transcript, context: this.contextFor(record), feedback: boundedRefinementFeedback(record.feedback), signal: lease.controller.signal, pass: record.attempts, workerId,
+        onStage: stage => {
+          if (!this.valid(lease) || !['capturing', 'repairing', 'reviewing'].includes(stage)) return false;
+          lease.reviewedOnly = true; lease.stage = stage;
+          this.emit(this.activity(lease, stage, { stage })); return true;
+        },
         onPartial: response => {
-          if (!this.valid(lease)) return false;
+          if (!this.valid(lease) || lease.reviewedOnly) return false;
           try { return this.applyResponse(lease, response, true); }
           catch (error) { this.fail(lease, error); return false; }
         } });
@@ -116,9 +150,20 @@ export class RefinementEngine {
     Promise.resolve(result).then(response => {
       if (!this.valid(lease)) return;
       try {
+        if (!['refine', 'done', 'retry'].includes(response?.action) || response.scope_id !== lease.scopeId || response.base_version !== lease.version) throw Error('The refinement review did not match its drawing revision.');
+        if (lease.reviewedOnly) {
+          const verdict = response.visual_review?.verdict;
+          const retryAllowed = ['repair', 'reject'].includes(verdict) || (verdict === 'accept' && response.visual_review.needs_more === true);
+          if (response.action === 'retry' ? !retryAllowed : verdict !== 'accept') throw Error('A refinement must pass visual review before it can be accepted.');
+        }
+        if (response.action === 'retry') {
+          record.feedback = boundedRefinementFeedback(response.feedback ?? response.visual_review);
+          this.complete(lease, { retry: true, reason: 'review-repair' }); return;
+        }
         const changed = this.applyResponse(lease, response, false);
         if (!this.valid(lease)) return;
-        if (response?.action === 'done' || (!changed && !lease.changed)) record.finished = true;
+        record.feedback = null;
+        if (response.action === 'done' || response.stop_after_accept === true || (!changed && !lease.changed)) record.finished = true;
         this.complete(lease);
       } catch (error) { this.fail(lease, error); }
     }, error => this.fail(lease, error));
@@ -153,9 +198,9 @@ export class RefinementEngine {
     if (this.active.get(lease.workerId) === lease) this.active.delete(lease.workerId);
     if (lease.record.attempts >= this.maxPasses || lease.record.spentMs >= this.maxMs) lease.record.finished = true;
   }
-  complete(lease) {
+  complete(lease, extra = {}) {
     if (!this.valid(lease)) return;
-    this.detach(lease); this.emit(this.activity(lease, 'done')); this.pump();
+    this.detach(lease); this.emit(this.activity(lease, 'done', extra)); this.pump();
   }
   stopLease(lease, reason) {
     if (!lease.alive) return;

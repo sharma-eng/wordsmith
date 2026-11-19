@@ -43,7 +43,7 @@
   <main id="canvas" aria-label="Visual canvas">
     <svg id="visual" viewBox="0 0 1100 660" role="img" aria-label="Live generated diagram" data-empty="true"></svg>
     <svg id="cursor-overlay" aria-hidden="true" hidden></svg>
-    <div id="refinement-controls" class="refinement-controls" hidden><span id="refinement-status" role="status">Drawing up to date</span><button id="pause-refinement" aria-pressed="false">Pause refinements</button><button id="cancel-refinement">Cancel refinements</button></div>
+    <div id="refinement-controls" class="refinement-controls" hidden><span id="refinement-status" role="status">No visual refinements running</span><button id="pause-refinement" aria-pressed="false">Pause refinements</button><button id="cancel-refinement">Cancel refinements</button><details id="visual-review-details" hidden><summary id="visual-review-summary">Pixel review</summary><div id="visual-review-findings"></div></details></div>
     <span id="motion-caption" class="motion-caption" hidden>Illustrative motion</span>
     <div id="illustration-controls" class="illustration-controls" hidden><button id="pause-motion" aria-pressed="false">Pause motion</button><button id="next-frame" hidden>Next step</button><button id="replay-motion" hidden>Replay</button></div>
     <div id="empty-state" class="empty-state">
@@ -84,9 +84,10 @@
       <div class="panel-heading"><span class="micro-label">THE CONNECTION</span><button id="close-connection" type="button" class="icon-control" aria-label="Close model settings"><svg><use href="#i-close"/></svg></button></div>
       <h2 id="connection-title">A mind for<br><em>your canvas.</em></h2>
       <p class="connection-intro">One saved connection. All your devices.</p>
+      <p id="model-routing" class="model-routing">Live drawing: gpt-6.2-sol. Pixel repair and review: gpt-6.2-astra.</p>
       <p id="connection-help" class="connection-help">Checking model access…</p>
       <label for="key">OPENAI API KEY<input id="key" name="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Your API key" aria-describedby="connection-feedback"></label>
-      <label for="model">MODEL<input id="model" value="gpt-4.1-mini" aria-describedby="connection-feedback" required></label>
+      <label for="model">COMPONENT LIBRARY MODEL<input id="model" value="gpt-4.1-mini" aria-describedby="connection-feedback" required></label>
       <div id="connection-feedback" role="status" aria-live="polite" hidden></div>
       <button id="connect" type="submit" class="primary">Save app connection <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
       <div class="connection-foot"><button id="disconnect" type="button" class="text-control">Clear session key</button><span>Saved for this app.</span></div>

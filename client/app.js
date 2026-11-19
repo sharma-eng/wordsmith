@@ -14,6 +14,7 @@ import { rebaseMainDecision, rebaseMainPreview } from './cursor-patches.mjs';
 import { RefinementEngine } from './refinement-engine.mjs';
 import { CursorOverlay, drawingCursorPoint } from './cursor-overlay.mjs';
 import { completeObjects } from './scene.mjs';
+import { runVisualRefinement, visualFindingKinds } from './visual-quality.mjs';
 
 const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
 const empty = () => ({ title: 'Untitled thought', type: 'flow', nodes: [], edges: [] });
@@ -23,6 +24,10 @@ let modelError = false, connectionBusy = false, connectionAttempt = 0, connectio
 let sampleMode = false, generationStart = 0, firstComponent = false, fitted = { width: 1100, height: 660 }, zoom = 1;
 let panX = 0, panY = 0, drag = null, interpretedTranscript = '', interpretedLayout = 'auto', cameraFollowing = true, manualFrame = null, pixiStage = null;
 let freeformMode = true, cursorOverlay = null, refiner = null, refinementCancelled = false, refinementError = '', mainTouched = new Set();
+let visualModels = { main: 'gpt-6.2-sol', refine: 'gpt-6.2-astra', review: 'gpt-6.2-astra' }, latestVisualReview = null;
+const refinementPhases = new Map();
+const liveModelName = () => freeformMode ? visualModels.main : model;
+function showModelRouting() { $('model-routing').textContent = `Live drawing: ${visualModels.main}. Pixel repair and review: ${visualModels.refine}${visualModels.review !== visualModels.refine ? ' / ' + visualModels.review : ''}.`; }
 
 const examples = [
   { label: 'System architecture', text: 'We have a frontend that calls an API. The API writes to Postgres and publishes events to a queue. A worker consumes the queue and sends emails.', scene: { title: 'An event-driven application', type: 'architecture', nodes: [
@@ -153,7 +158,8 @@ function render(next, { remember = false, focusIds = [], partial = false } = {})
 function updateRefinementStatus() {
   if (!refiner) return;
   const status = refiner.snapshot(), active = status.active, pending = refiner.pendingCount;
-  $('refinement-status').textContent = refinementError ? 'Refinement paused · ' + refinementError : status.paused ? 'Refinements paused' : refinementCancelled || status.cancelled ? 'Refinements cancelled' : active ? `${active} cursor${active === 1 ? '' : 's'} refining earlier drawings` : status.mainBusy && pending ? 'Main cursor has priority' : pending ? 'Refinements queued' : 'Drawing up to date';
+  const reviewing = [...refinementPhases.values()].some(state => state === 'reviewing');
+  $('refinement-status').textContent = refinementError ? 'Visual refinement paused · ' + refinementError : status.paused ? 'Visual refinements paused' : refinementCancelled || status.cancelled ? 'Visual refinements cancelled' : active ? `${active} cursor${active === 1 ? '' : 's'} · ${reviewing ? 'inspecting candidate pixels' : 'drawing and inspecting'}` : status.mainBusy && pending ? 'Main cursor has priority' : pending ? 'Visual refinements queued' : 'No visual refinements running';
   $('pause-refinement').textContent = status.paused || status.cancelled || refinementCancelled ? 'Resume' : 'Pause refinements';
   $('pause-refinement').setAttribute('aria-pressed', String(status.paused));
 }
@@ -162,6 +168,7 @@ function replaceDrawing(value, drawing) {
   return validateFreeformScene({ ...value, drawings: value.drawings.map(d => d.id === drawing.id ? drawing : d) });
 }
 refiner = new RefinementEngine({
+  reviewedOnly: true, maxPasses: 3, maxMs: 120000, deadlineMs: 90000,
   run: generateRefinement,
   apply({ scope_id, response, workerId }) {
     const drawing = scene.type === 'freeform' && scene.drawings.find(d => d.id === scope_id);
@@ -173,12 +180,14 @@ refiner = new RefinementEngine({
     committed = replaceDrawing(committed, next);
     render(visible, { focusIds, partial: true });
     cursorOverlay.activity({ id: workerId, state: 'progress', scopeId: scope_id, label: next.label, point: drawingCursorPoint(next, response.primitives.at(-1)) });
+    if (response.visual_review) emitQualityEvent('spoken:refinement-applied', { scope_id, base_version: response.base_version, ...response.visual_review, applied: true });
     return next;
   },
-  onActivity(activity) { cursorOverlay.activity(activity); updateRefinementStatus(); },
+  onActivity(activity) { if (activity.id) { if (['working', 'progress', 'capturing', 'repairing', 'reviewing'].includes(activity.state)) refinementPhases.set(activity.id, activity.state); else refinementPhases.delete(activity.id); } cursorOverlay.activity(activity); updateRefinementStatus(); },
   onError(error) { refinementError = error.message || 'The model could not refine this drawing.'; refiner.setPaused(true); updateRefinementStatus(); }
 });
 function commitMainScopes(next, changedIds, partial) {
+  if (latestVisualReview && changedIds.includes(latestVisualReview.scope_id)) { latestVisualReview = null; $('visual-review-details').hidden = true; }
   changedIds.forEach(id => mainTouched.add(id));
   refiner.commitMain(next, { transcript: $('transcript').value, changedIds, mainBusy: true });
   if (refinementCancelled) refiner.cancel();
@@ -189,7 +198,7 @@ function commitMainScopes(next, changedIds, partial) {
 
 const engine = new LiveEngine({
   generate: generateScene,
-  onReset() { refiner.reset(); cursorOverlay.clear(); mainTouched.clear(); refinementError = ''; updateRefinementStatus(); },
+  onReset() { refiner.reset(); cursorOverlay.clear(); mainTouched.clear(); refinementPhases.clear(); latestVisualReview = null; $('visual-review-details').hidden = true; refinementError = ''; updateRefinementStatus(); },
   onState(state, error) {
     if (state === 'queued') $('render-status').textContent = engine.active ? 'LISTENING · NEW WORDS QUEUED' : 'MODEL UPDATE QUEUED';
     if (state !== 'queued') document.body.dataset.thinking = String(state === 'generating');
@@ -202,7 +211,7 @@ const engine = new LiveEngine({
     if (['ready', 'held', 'focused', 'idle'].includes(state)) { cursorOverlay.activity({ id: 'main', state: 'done' }); refiner.setMainBusy(false); updateRefinementStatus(); }
     if (state === 'held') { $('render-status').textContent = 'LIVE · FOLLOWING ALONG'; $('latency').textContent = 'Keeping the picture steady'; }
     if (state === 'focused') { $('render-status').textContent = 'LIVE · FOLLOWING THIS THREAD'; $('latency').textContent = 'Attention, without a redraw'; }
-    if (state === 'ready') { $('render-status').textContent = 'LIVE · ' + model; $('mode').textContent = 'AI connected · ' + model; }
+    if (state === 'ready') { $('render-status').textContent = 'LIVE · ' + liveModelName(); $('mode').textContent = 'AI connected · ' + liveModelName(); }
     if (state === 'error') {
       if (mainTouched.size) refiner.commitMain(committed, { changedIds: [...mainTouched], mainBusy: true });
       refiner.cancel(); cursorOverlay.activity({ id: 'main', state: 'error' });
@@ -234,9 +243,10 @@ async function generateScene(transcript, signal, onPartial) {
   }
   const response = await fetch('/api/scene', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
     transcript, previous: prior, layout: requestedLayout, sessionKey, model,
-    visualProtocol: freeformMode ? 5 : 4, changeStart: change?.start ?? transcript.length, changeType: layoutChanged ? 'presentation' : change.type
+    visualProtocol: freeformMode ? 6 : 4, changeStart: change?.start ?? transcript.length, changeType: layoutChanged ? 'presentation' : change.type
   }) });
   if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.error || 'Could not connect to the model. Try again.'); }
+  if (freeformMode && response.headers.get('X-Model')) { visualModels.main = response.headers.get('X-Model'); showModelRouting(); }
   let previousSignature = '';
   const output = await consumeResponses(response.body, text => {
     try {
@@ -252,19 +262,34 @@ async function generateScene(transcript, signal, onPartial) {
   return decision;
 }
 
-async function generateRefinement({ scope, scope_id, base_version, transcript, context, signal, pass, onPartial }) {
-  const response = await fetch('/api/refine', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scope, scope_id, base_version, transcript: transcript || scope.description || scope.label, context, pass, model, sessionKey, visualProtocol: 5 }) });
-  if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.error || 'Could not refine this drawing.'); }
-  let signature = '';
-  const output = await consumeResponses(response.body, text => {
-    const action = /^\s*\{\s*"action"\s*:\s*"refine"/.test(text), id = /"scope_id"\s*:\s*"([\w-]+)"/.exec(text), version = /"base_version"\s*:\s*(\d+)/.exec(text);
-    if (!action || id?.[1] !== scope_id || Number(version?.[1]) !== base_version) return;
-    const primitives = completeObjects(text, 'primitives'); if (!primitives.length) return;
-    const next = { action: 'refine', scope_id, base_version, primitives, remove_ids: [] }, nextSignature = JSON.stringify(next);
-    if (nextSignature !== signature) { signature = nextSignature; onPartial(next); }
-  });
-  if (signal.aborted) throw new DOMException('Refinement cancelled.', 'AbortError');
+function emitQualityEvent(name, detail) { if (typeof CustomEvent === 'function') document.dispatchEvent?.(new CustomEvent(name, { detail })); }
+function displayVisualReview(review, task) {
+  const record = refiner.snapshot().scopes.find(r => r.id === task.scope_id);
+  if (task.signal.aborted || record?.baseVersion !== task.base_version || !record.workerId) return;
+  latestVisualReview = review; $('visual-review-details').hidden = false;
+  $('visual-review-summary').textContent = review.verdict === 'accept' ? review.changed ? 'Pixel review: candidate accepted' : 'Pixel review: current drawing retained' : review.verdict === 'reject' ? 'Pixel review: candidate rejected' : 'Pixel review: another repair needed';
+  $('visual-review-findings').replaceChildren();
+  const summary = document.createElement('p'); summary.textContent = review.summary; $('visual-review-findings').append(summary);
+  for (const kind of visualFindingKinds) for (const finding of review.findings[kind]) { const p = document.createElement('p'); p.textContent = `${kind}: ${finding}`; $('visual-review-findings').append(p); }
+  emitQualityEvent('spoken:visual-review', { ...review, models: { ...visualModels }, applied: false });
+}
+async function qualityRequest(path, payload, signal) {
+  const response = await fetch(path, { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, sessionKey, visualProtocol: 6 }) });
+  if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.error || 'The visual review model could not complete the request.'); }
+  const identity = response.headers.get('X-Model'); if (identity) { visualModels[path === '/api/review' ? 'review' : 'refine'] = identity; showModelRouting(); }
+  const output = await consumeResponses(response.body, () => {});
+  if (signal.aborted) throw new DOMException('Visual review cancelled.', 'AbortError');
   return JSON.parse(output);
+}
+async function generateRefinement(task) {
+  const { scope, scope_id, base_version, transcript, context, signal, pass, feedback } = task;
+  const common = { scope, scope_id, base_version, transcript: transcript || scope.description || scope.label, context, pass, feedback };
+  return runVisualRefinement(task, {
+    capture: (drawing, options) => pixiStage.captureDrawing(drawing, options),
+    repair: ({ current_image }) => qualityRequest('/api/refine', { ...common, current_image, model: visualModels.refine }, signal),
+    review: ({ candidate_scope, current_image, candidate_image, changed }) => qualityRequest('/api/review', { ...common, candidate_scope, current_image, candidate_image, changed, model: visualModels.review }, signal),
+    onReview: review => displayVisualReview(review, task)
+  });
 }
 
 function updateTranscript() {
@@ -394,7 +419,7 @@ async function connectModel(event) {
     connectionVerified = true;
     connectionController = null;
     engine.reset(); interpretedTranscript = ''; modelError = false; serverReady = result.remembered === true || serverReady; connectionSource = result.connectionSource || connectionSource; sessionKey = result.remembered ? '' : key; $('key').value = ''; model = result.model || selectedModel;
-    $('mode').textContent = 'AI connected · ' + model; document.body.dataset.model = 'connected';
+    $('mode').textContent = 'AI connected · ' + liveModelName(); document.body.dataset.model = 'connected';
     setConnectionBusy(false); closeConnection();
     $('model-notice').hidden = false; $('model-notice').dataset.state = 'success';
     $('model-message').textContent = result.connectionSource === 'app' ? 'Connected. Saved for this private app on all your devices.' : result.remembered ? 'Connected. This browser will remember your model.' : 'Connected to ' + model + '. Start listening or type an idea to generate a diagram.';
@@ -434,7 +459,7 @@ $('disconnect').onclick = async () => {
     serverReady = result.configured; connectionSource = result.connectionSource || 'none'; model = result.model || 'gpt-4.1-mini';
   } catch { connectionFeedback('The saved connection could not be removed. Try again.'); return; }
   modelError = false; sessionKey = ''; $('key').value = ''; closeConnection();
-  $('mode').textContent = serverReady ? 'Model remembered · ' + model : 'Model setup required';
+  $('mode').textContent = serverReady ? 'Model remembered · ' + liveModelName() : 'Model setup required';
   $('model-notice').hidden = serverReady; $('model-notice').dataset.state = '';
   $('model-message').textContent = 'No API key is saved for this app yet.';
   $('setup-model').textContent = 'Connect model'; document.body.dataset.model = serverReady ? 'connected' : 'missing';
@@ -602,9 +627,11 @@ if (Speech) {
 render(scene);
 fetch('/api/config', { credentials: 'same-origin' }).then(response => { if (!response.ok) throw Error(); return response.json(); }).then(config => {
   serverReady = config.configured; connectionSource = config.connectionSource || (serverReady ? 'server' : 'none'); document.body.dataset.model = sessionKey || serverReady ? 'connected' : 'missing'; model = config.model; $('model').value = model;
+  if (config.visual_models) visualModels = { ...visualModels, ...config.visual_models };
+  showModelRouting();
   $('setup-model').textContent = serverReady || sessionKey ? 'Model settings' : 'Save app connection';
   $('model').disabled = serverReady || connectionBusy; $('key').disabled = serverReady || connectionBusy;
-  if (!sessionKey) $('mode').textContent = serverReady ? 'Model remembered · ' + model : 'Model setup required';
+  if (!sessionKey) $('mode').textContent = serverReady ? 'Model remembered · ' + liveModelName() + (freeformMode ? ' · visual review ' + visualModels.review : '') : 'Model setup required';
   if (!sampleMode && !sessionKey) {
     $('render-status').textContent = serverReady ? 'MODEL READY' : 'MODEL SETUP REQUIRED';
     $('model-notice').hidden = serverReady;

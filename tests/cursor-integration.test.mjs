@@ -6,6 +6,8 @@ import { validateFreeformScene, applyRefinementDrawing } from '../client/freefor
 import { rebaseMainDecision, rebaseMainPreview } from '../client/cursor-patches.mjs';
 import { CursorOverlay } from '../client/cursor-overlay.mjs';
 import { handleRequest } from '../worker/index.mjs';
+import { PixiStage } from '../client/pixi-stage.mjs';
+import { qualityPNG, qualityAccepted } from './quality-fixtures.mjs';
 
 const primitive = (id, kind, extra = {}) => ({ id, kind, x: 0, y: 0, width: 0, height: 0, path: '', text: '', fill: 'none', stroke: '#6385a6', strokeWidth: 2, opacity: 1, fontSize: 20, fontFamily: 'sans', rotation: 0, motion: 'none', ...extra });
 const drawing = (id, x, fact = id) => ({ id, label: id, description: fact, x, y: 140, width: 340, height: 260, primitives: [primitive('outline', 'path', { path: 'M 20 160 L 100 60 L 180 160' }), primitive('label', 'text', { x: 20, y: 220, width: 300, text: fact, fill: '#303b40', stroke: 'none', strokeWidth: 0 })] });
@@ -52,7 +54,8 @@ test('real app streams its first primitive, refines an older region during newer
     focus() { document.activeElement = this; }
     getBoundingClientRect() { return { width: 1200, height: 700, left: 0, top: 0 }; }
   }
-  const previous = { document: globalThis.document, window: globalThis.window, fetch: globalThis.fetch }, elements = new Map(), main = [], background = [];
+  const previous = { document: globalThis.document, window: globalThis.window, fetch: globalThis.fetch, capture: PixiStage.prototype.captureDrawing }, elements = new Map(), main = [], background = [], reviews = [];
+  PixiStage.prototype.captureDrawing = async () => qualityPNG();
   const html = fs.readFileSync(new URL('../client/index.html', import.meta.url), 'utf8');
   for (const match of html.matchAll(/<([a-z]+)\b[^>]*\bid="([^"]+)"[^>]*>/g)) { const el = new Element(match[1]); if (/\shidden(?:\s|>)/.test(match[0])) { el.hidden = true; el.setAttribute('hidden', ''); } elements.set(match[2], el); }
   const get = id => elements.get(id), a = drawing('valley', 40), b = drawing('river', 430, '3 branches'), c = drawing('village', 820), d = drawing('forest', 40);
@@ -62,12 +65,18 @@ test('real app streams its first primitive, refines an older region during newer
   globalThis.fetch = async (url, options) => {
     if (url === '/api/config') return Response.json({ configured: true, model: 'gpt-4.1-mini', connectionSource: 'app' });
     const body = JSON.parse(options.body);
-    if (url === '/api/scene') { assert.equal(body.visualProtocol, 5); const call = responseStream(body, options.signal); main.push(call); return call.response; }
+    if (url === '/api/scene') { assert.equal(body.visualProtocol, 6); const call = responseStream(body, options.signal); main.push(call); return call.response; }
+    if (url === '/api/review') {
+      assert.ok(body.current_image.data_url.startsWith('data:image/png;base64,')); assert.ok(body.candidate_image.data_url.startsWith('data:image/png;base64,'));
+      if (body.scope_id !== 'valley') return completeResponse(qualityAccepted);
+      const call = responseStream(body, options.signal); reviews.push(call); return call.response;
+    }
     assert.equal(url, '/api/refine');
+    assert.ok(body.current_image.data_url.startsWith('data:image/png;base64,'));
     if (body.pass === 2 || body.scope_id === 'village' || body.scope_id === 'river' && body.scope.description === '2 branches') return completeResponse({ action: 'done', scope_id: body.scope_id, base_version: body.base_version, primitives: [], remove_ids: [] });
     const call = responseStream(body, options.signal); background.push(call); return call.response;
   };
-  t.after(() => { get('clear').click(); for (const call of [...main, ...background]) if (call.open) call.finish(); Object.assign(globalThis, previous); });
+  t.after(() => { get('clear').click(); for (const call of [...main, ...background, ...reviews]) if (call.open) call.finish(); PixiStage.prototype.captureDrawing = previous.capture; Object.assign(globalThis, { document: previous.document, window: previous.window, fetch: previous.fetch }); });
   await import('../client/app.js?cursor-integration'); await until(() => document.body.dataset.model === 'connected');
   const say = words => { get('transcript').value = words; get('transcript').listeners.input(); };
   say('Draw a valley and a river with 3 branches.'); await until(() => main.length === 1);
@@ -88,11 +97,15 @@ test('real app streams its first primitive, refines an older region during newer
   const refinement = JSON.stringify({ action: 'refine', scope_id: 'valley', base_version: oldA.body.base_version, primitives: [aRefined], remove_ids: [] });
   const refineCut = refinement.indexOf(JSON.stringify(aRefined)) + JSON.stringify(aRefined).length;
   oldA.delta(refinement.slice(0, refineCut));
+  await sleep(10); assert.notEqual(get('visual').querySelector('[data-node="valley"]').querySelector('path').getAttribute('d'), aRefined.path, 'An unreviewed candidate never becomes visible');
+  oldA.finish(refinement.slice(refineCut)); await until(() => reviews.length === 1);
+  assert.ok(get('cursor-overlay').querySelector('[data-drawing-cursor="refine-1"]'), 'The real worker cursor remains visible while inspecting pixels');
+  reviews[0].finish(JSON.stringify(qualityAccepted));
   await until(() => get('visual').querySelector('[data-node="valley"]').querySelector('path').getAttribute('d') === aRefined.path);
   assert.equal(main[1].open, true, 'An older component actually improves while main is still composing newer speech');
   assert.equal(get('visual').getAttribute('viewBox'), viewBefore, 'Background work never steals the main camera');
   assert.equal(get('visual').querySelector('[data-node="village"]').getAttribute('data-focused'), 'true');
-  assert.equal(oldA.signal.aborted, false); oldA.finish(refinement.slice(refineCut));
+  assert.equal(oldA.signal.aborted, false);
   main[1].finish(second.slice(secondCut)); await until(() => get('render-status').textContent.startsWith('LIVE ·'));
   assert.equal(get('visual').querySelector('[data-node="valley"]').querySelector('path').getAttribute('d'), aRefined.path, 'An unchanged old snapshot echo cannot overwrite refinement');
 
