@@ -1,9 +1,9 @@
 import { visualElement, visualIcon, visualTextLines, visualPalette } from './visual-components.mjs';
 import { richNodeSize, richPositionScene } from './rich-scene.mjs';
-import { chartDomain } from './explanations.mjs';
+import { chartDomain, illustrationKindByForm } from './explanations.mjs';
 
 const explanationForms = ['journey', 'causal', 'transformation', 'algorithm', 'chart', 'funnel', 'balance'];
-export const explanationKindForLayout = { journey: 'journey', causal: 'cause', transformation: 'transform', algorithm: 'algorithm', chart: 'chart', funnel: 'funnel', balance: 'balance', timeline: 'timeline', mindmap: 'concept' };
+export const explanationKindForLayout = illustrationKindByForm;
 export function illustrationFor(scene, node) { return scene.illustrations?.find(i => i.node_ids.includes(node.id)); }
 export function explanationNodeSize(node, scene, compact = false) {
   const item = illustrationFor(scene, node); if (!item) return richNodeSize(node);

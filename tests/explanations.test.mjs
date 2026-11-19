@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { explanationExamples } from '../client/explanation-examples.mjs';
-import { validateExplanationScene, chartDomain, numericValue, ExplanationWorld, illustrationKinds } from '../client/explanations.mjs';
+import { validateExplanationScene, chartDomain, numericValue, ExplanationWorld, illustrationKinds, transformationPair } from '../client/explanations.mjs';
 import { explanationPositionScene, explanationNodeSize, renderExplanationNode } from '../client/explanation-components.mjs';
 import { richPositionScene } from '../client/rich-scene.mjs';
 import { readVisualDecision, partialVisualDecision, sameScene } from '../client/understanding.mjs';
@@ -21,6 +21,15 @@ test('the catalog covers every promised explanation and rejects arbitrary comman
   assert.equal(validateExplanationScene({...scene,illustrations:[{...scene.illustrations[0],kind:'execute'}]}).illustrations.length,0);
   assert.equal(validateExplanationScene({...scene,illustrations:[{...scene.illustrations[0],node_ids:['missing']}]}).illustrations.length,0);
   assert.throws(()=>validateExplanationScene({...scene,illustrations:Array(4).fill(scene.illustrations[0])}));
+});
+
+test('a model-selected form renders intrinsically when a redundant plan is omitted without inventing facts',()=>{
+  for(const {scene}of explanationExamples){
+    const next=validateExplanationScene({...scene,illustrations:[]});
+    assert.equal(next.illustrations.length,1);assert.deepEqual(next.nodes,scene.nodes);assert.deepEqual(next.edges,scene.edges);
+    assert.equal(next.illustrations[0].steps.length,0,'A missing trace must not fabricate execution states');
+  }
+  const scene=example('chart');assert.equal(validateExplanationScene({...scene,nodes:scene.nodes.map(n=>({...n,value:''})),illustrations:[]}).type,'cards');
 });
 
 test('charts preserve signed values, zero, units and spoken order without making incompatible comparisons', () => {
@@ -56,6 +65,13 @@ test('a journey keeps its running identity when the speaker adds another stage',
   const record=world.records.get(scene.illustrations[0].id),elapsed=record.elapsed;
   world.reconcile({...scene,illustrations:[{...scene.illustrations[0],node_ids:[...scene.illustrations[0].node_ids,'new-stage']}]});
   assert.equal(world.records.get(scene.illustrations[0].id),record);assert.equal(record.elapsed,elapsed);
+});
+
+test('before/after motion matches a unique shared identity without adding factual relationships',()=>{
+  const scene={...example('transformation'),edges:[]},ids=scene.nodes.map(n=>n.id);
+  assert.deepEqual(transformationPair(scene,ids),{from:'api-before',to:'api-after'});assert.deepEqual(scene.edges,[]);
+  const ambiguous={...scene,nodes:[...scene.nodes,{...scene.nodes[1],id:'other-api'}]};
+  assert.equal(transformationPair(ambiguous,ambiguous.nodes.map(n=>n.id)),null);
 });
 
 test('new forms fit all their components on desktop and phones without overlaps', () => {

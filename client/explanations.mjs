@@ -3,6 +3,7 @@ import { behaviorSceneSchema, validateBehaviorScene, partialBehaviorScene } from
 import { sceneText, completeObjects } from './scene.mjs';
 
 export const illustrationKinds = ['journey', 'cause', 'transform', 'algorithm', 'chart', 'funnel', 'balance', 'timeline', 'concept'];
+export const illustrationKindByForm = { journey: 'journey', causal: 'cause', transformation: 'transform', algorithm: 'algorithm', chart: 'chart', funnel: 'funnel', balance: 'balance', timeline: 'timeline', mindmap: 'concept' };
 export const illustrationSchema = {
   type: 'object', additionalProperties: false,
   properties: {
@@ -38,6 +39,20 @@ export function chartDomain(scene, illustration) {
   const min = Math.min(0, ...values.map(v => v.number)), max = Math.max(0, ...values.map(v => v.number));
   return { nodes, values, min, max, span: max - min || 1, unit: values[0].unit };
 }
+export function transformationPair(scene, nodeIds) {
+  const before = scene.groups[0]?.id, after = scene.groups[1]?.id, nodes = scene.nodes.filter(n => nodeIds.includes(n.id));
+  if (!before || !after) return null;
+  const edge = scene.edges.find(e => nodes.find(n => n.id === e.from)?.group === before && nodes.find(n => n.id === e.to)?.group === after);
+  if (edge) return { from: edge.from, to: edge.to };
+  // A visual identity match is not a new causal edge. Only pair uniquely named
+  // instances of the same kind across the explicitly supplied Before/After.
+  const name = n => n.label.trim().replace(/\s+/g, ' ').toLowerCase();
+  for (const node of nodes.filter(n => n.group === before)) {
+    const matches = nodes.filter(n => n.group === after && n.kind === node.kind && name(n) === name(node));
+    if (matches.length === 1 && nodes.filter(n => n.group === before && n.kind === node.kind && name(n) === name(node)).length === 1) return { from: node.id, to: matches[0].id };
+  }
+  return null;
+}
 export function validateExplanationScene(value) {
   const scene = validateBehaviorScene(value);
   if (!Array.isArray(value.illustrations) || value.illustrations.length > 3) throw Error('The model returned an invalid visual explanation.');
@@ -58,6 +73,16 @@ export function validateExplanationScene(value) {
       variant: ['default', 'bars', 'line', 'array', 'stack', 'pointers'].includes(raw.variant) ? raw.variant : 'default', steps };
     if (item.kind === 'chart' && !chartDomain(scene, item)) continue;
     used.add(item.id); illustrations.push(item);
+  }
+  // The model's chosen form already carries semantic meaning. Its intrinsic
+  // renderer needs no extra facts or generated data while a redundant plan is
+  // omitted or still streaming. Never infer algorithm steps or measurements.
+  const intrinsic = illustrationKindByForm[scene.type];
+  if (!value.illustrations.length && intrinsic && scene.nodes.length) {
+    const item = { id: 'form-' + scene.type, kind: intrinsic,
+      node_ids: scene.nodes.filter(n => intrinsic !== 'chart' || n.kind === 'metric').map(n => n.id),
+      label: '', state: scene.nodes.some(n => n.state === 'proposed') ? 'proposed' : 'running', variant: intrinsic === 'chart' ? 'bars' : 'default', steps: [] };
+    if (intrinsic !== 'chart' || chartDomain(scene, item)) illustrations.push(item);
   }
   const fallback = scene.type === 'chart' && !illustrations.some(i => i.kind === 'chart') ? 'cards' : scene.type;
   return { ...scene, type: fallback, illustrations };

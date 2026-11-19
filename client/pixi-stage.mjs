@@ -1,5 +1,5 @@
 import { BehaviorWorld, behaviorPath } from './behaviors.mjs';
-import { ExplanationWorld, chartDomain } from './explanations.mjs';
+import { ExplanationWorld, chartDomain, transformationPair } from './explanations.mjs';
 import { renderExplanationNode } from './explanation-components.mjs';
 
 const pixiStyleKeys = ['fill', 'stroke', 'stroke-width', 'fill-opacity', 'stroke-opacity', 'font-family', 'font-size', 'font-weight', 'letter-spacing', 'text-anchor', 'stroke-linecap', 'stroke-linejoin'];
@@ -217,7 +217,7 @@ export class PixiStage {
         g.circle(a.x, a.y + 76 + Math.max(0, b.y - a.y - 152) * t, 4).fill('#71987d');
       }
       if (item.kind === 'transform') {
-        const edge = scene.edges.find(e => scene.nodes.find(n => n.id === e.from)?.group === scene.groups[0]?.id && scene.nodes.find(n => n.id === e.to)?.group === scene.groups[1]?.id);
+        const edge = transformationPair(scene, item.node_ids);
         if (edge) {
           const a = this.geometry.nodes.get(edge.from)?.point, b = this.geometry.nodes.get(edge.to)?.point, t = reduced ? 1 : Math.min(1, elapsed / 2.6), eased = t * t * (3 - 2 * t);
           if (a && b) g.roundRect(a.x + (b.x - a.x) * eased - 137, a.y + (b.y - a.y) * eased - 63, 274, 126, 8).stroke({ color: '#709c83', width: 2, alpha: .75 });
