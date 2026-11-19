@@ -25,6 +25,10 @@
       <details id="view-menu" class="view-menu">
         <summary class="icon-control" aria-label="More canvas tools" title="Canvas tools"><svg><use href="#i-more"/></svg></summary>
         <div class="menu-content">
+          <span class="menu-label">DRAWING</span>
+          <button id="freeform-mode" aria-pressed="true">Freeform cursors</button>
+          <button id="catalog-mode" aria-pressed="false">Component library</button>
+          <div class="menu-divider"></div>
           <span class="menu-label">ARRANGEMENT</span>
           <div id="tabs" class="layout-options"><button data-type="auto" class="active">Automatic</button><button data-type="flow">Flowchart</button><button data-type="architecture">Architecture</button><button data-type="mindmap">Mind map</button><button data-type="cards">Cards</button><button data-type="timeline">Timeline</button><button data-type="comparison">Comparison</button><button data-type="layers">Layers</button></div>
           <div class="menu-divider"></div>
@@ -38,6 +42,8 @@
   <div id="app-starting" role="status">Opening your canvas…</div>
   <main id="canvas" aria-label="Visual canvas">
     <svg id="visual" viewBox="0 0 1100 660" role="img" aria-label="Live generated diagram" data-empty="true"></svg>
+    <svg id="cursor-overlay" aria-hidden="true" hidden></svg>
+    <div id="refinement-controls" class="refinement-controls" hidden><span id="refinement-status" role="status">Drawing up to date</span><button id="pause-refinement" aria-pressed="false">Pause refinements</button><button id="cancel-refinement">Cancel refinements</button></div>
     <span id="motion-caption" class="motion-caption" hidden>Illustrative motion</span>
     <div id="illustration-controls" class="illustration-controls" hidden><button id="pause-motion" aria-pressed="false">Pause motion</button><button id="next-frame" hidden>Next step</button><button id="replay-motion" hidden>Replay</button></div>
     <div id="empty-state" class="empty-state">

@@ -1,6 +1,6 @@
 export class LiveEngine {
-  constructor({ generate, onState = () => {}, onScene = () => {}, onFocus = () => {}, now = () => Date.now(), schedule = (handler, delay) => globalThis.setTimeout(handler, delay), cancel = id => globalThis.clearTimeout(id), debounce = 350, maxWait = 1200 }) {
-    Object.assign(this, { generate, onState, onScene, onFocus, now, schedule, cancel, debounce, maxWait });
+  constructor({ generate, onState = () => {}, onScene = () => {}, onFocus = () => {}, onReset = () => {}, now = () => Date.now(), schedule = (handler, delay) => globalThis.setTimeout(handler, delay), cancel = id => globalThis.clearTimeout(id), debounce = 220, maxWait = 850 }) {
+    Object.assign(this, { generate, onState, onScene, onFocus, onReset, now, schedule, cancel, debounce, maxWait });
     this.epoch = 0; this.latest = ''; this.pendingSince = null; this.timer = null; this.active = null;
   }
   submit(text) {
@@ -40,12 +40,13 @@ export class LiveEngine {
   deliver(value, partial) {
     if (!value || value.action === 'hold') return 'held';
     if (value.action === 'focus') { if (!partial) this.onFocus(value.focusIds); return 'focused'; }
-    this.onScene(value.action === 'update' ? value.scene : value, { partial, focusIds: value.focusIds || [] });
+    this.onScene(value.action === 'update' ? value.scene : value, { partial, focusIds: value.focusIds || [], ...(value.changedIds ? { changedIds: value.changedIds } : {}) });
     return 'ready';
   }
   reset() {
     this.epoch++; this.cancel(this.timer); this.timer = null;
     this.active?.controller.abort(); this.active = null; this.latest = ''; this.pendingSince = null;
+    this.onReset();
     this.onState('idle');
   }
 }

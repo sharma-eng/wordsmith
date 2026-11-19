@@ -22,6 +22,12 @@ body[data-renderer=pixi] #visual{opacity:0}
 .illustration-controls{position:absolute;left:20px;bottom:12px;display:flex;gap:16px;align-items:center;padding:6px 8px;border-radius:6px;background:#f7f5f0ed;z-index:4}
 .illustration-controls button{font:12px var(--sans);min-height:28px;color:#566756}.illustration-controls button:hover{color:var(--accent)}
 .examples-panel{max-height:calc(100dvh - 120px);overflow:auto}
+#cursor-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden;z-index:3}
+.refinement-controls{position:absolute;bottom:12px;left:20px;z-index:5;display:flex;flex-wrap:wrap;gap:4px 16px;max-width:min(360px,calc(100% - 40px));padding:10px 13px;background:#f7f5f0ed;border:1px solid #dedbd2;border-radius:10px}
+.refinement-controls>span{flex-basis:100%;font:12px/1.5 var(--sans);color:#6a786a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.refinement-controls>button{font:12px var(--sans);min-height:30px;color:#536957}.refinement-controls>button:hover{color:var(--accent)}
+body[data-scene=freeform] .illustration-controls{bottom:95px}body[data-scene=freeform] .motion-caption{bottom:140px}
+.menu-content{max-height:calc(100dvh - 115px);overflow-y:auto}.menu-content>button[aria-pressed=true]{color:var(--accent)}
 .story-controls{display:flex;align-items:center;justify-content:center;gap:16px;margin-bottom:15px;font:9px var(--mono);color:var(--muted)}
 #follow{display:none!important}
 body[data-rich=true] #follow{display:inline-flex!important;font:9px var(--mono);padding:4px 0;color:var(--muted);min-width:38px}

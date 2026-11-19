@@ -39,7 +39,7 @@ export function sameScene(a, b) {
   if (!a || !b) return false;
   const signature = value => JSON.stringify({
     title: semanticText(value.title), type: value.type, anchor: value.type === 'mindmap' ? value.nodes[0]?.id : null,
-    groups: value.groups, behaviors: value.behaviors, illustrations: value.illustrations, sequence: !value.illustrations?.length && ['timeline', 'journey', 'chart', 'funnel', 'algorithm'].includes(value.type) ? value.nodes.map(n => n.id) : null,
+    groups: value.groups, behaviors: value.behaviors, illustrations: value.illustrations, drawings: value.drawings, sequence: !value.illustrations?.length && ['timeline', 'journey', 'chart', 'funnel', 'algorithm'].includes(value.type) ? value.nodes.map(n => n.id) : null,
     nodes: value.nodes.map(n => [n.id, semanticText(n.label), n.kind, semanticText(n.detail), n.group, n.icon, n.tone, n.state, n.value, n.emphasis]).sort((x, y) => x[0].localeCompare(y[0])),
     edges: value.edges.map(e => [e.from, e.to, semanticText(e.label)]).sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)))
   });

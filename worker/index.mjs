@@ -1,8 +1,10 @@
-import { sceneSchema, validateScene } from '../client/scene.mjs';
+import { sceneSchema, validateScene, sceneText } from '../client/scene.mjs';
 import { visualDecisionSchema, richDecisionSchema, behaviorDecisionSchema, explanationDecisionSchema } from '../client/understanding.mjs';
 import { validateRichScene, richLayouts } from '../client/rich-scene.mjs';
 import { validateBehaviorScene } from '../client/behaviors.mjs';
 import { validateExplanationScene } from '../client/explanations.mjs';
+import { freeformDecisionSchema, freeformRefinementSchema, validateFreeformScene, validateFreeformDrawing } from '../client/freeform.mjs';
+import { freeformMainInstructions, freeformRefinementInstructions } from './freeform-prompts.mjs';
 import { readRememberedConnection, rememberConnection, forgetConnectionCookie, readAppConnection, saveAppConnection, forgetAppConnection } from './connection-store.mjs';
 
 const instructions = `You are the visual thinking partner in a live meeting. Read the ongoing transcript and maintain a concise, useful diagram of the ideas being discussed. You must reason about the meaning of ordinary spoken language, NOT turn sentences into boxes.
@@ -126,11 +128,12 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
     return json({ forgotten: true, configured: Boolean(env.OPENAI_API_KEY), model: env.OPENAI_MODEL || 'gpt-4.1-mini', connectionSource: env.OPENAI_API_KEY ? 'server' : 'none' }, 200, { 'Set-Cookie': forgetConnectionCookie() });
   }
   const connectionCheck = url.pathname === '/api/connection';
-  if (connectionCheck || url.pathname === '/api/scene') {
+  const refinementRequest = url.pathname === '/api/refine';
+  if (connectionCheck || url.pathname === '/api/scene' || refinementRequest) {
     if (request.method !== 'POST') return json({ error: 'Use POST for diagram generation.' }, 405);
     if (request.headers.get('Origin') && request.headers.get('Origin') !== url.origin) return json({ error: 'Request origin is not allowed.' }, 403);
     if (!request.headers.get('Content-Type')?.startsWith('application/json')) return json({ error: 'Send JSON.' }, 415);
-    if (Number(request.headers.get('Content-Length') || 0) > 96000) return json({ error: 'Transcript too large.' }, 413);
+    if (Number(request.headers.get('Content-Length') || 0) > 384000) return json({ error: 'Transcript or drawing too large.' }, 413);
     let body;
     try {
       const reader = request.body?.getReader();
@@ -138,7 +141,7 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
       const chunks = []; let size = 0;
       for (;;) {
         const { value, done } = await reader.read(); if (done) break;
-        size += value.byteLength; if (size > 96000) { await reader.cancel(); return json({ error: 'Transcript too large.' }, 413); } chunks.push(value);
+        size += value.byteLength; if (size > 384000) { await reader.cancel(); return json({ error: 'Transcript or drawing too large.' }, 413); } chunks.push(value);
       }
       const data = new Uint8Array(size); let at = 0; for (const chunk of chunks) { data.set(chunk, at); at += chunk.length; }
       body = JSON.parse(new TextDecoder().decode(data));
@@ -151,17 +154,33 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
     if (key.length > 512) return json({ error: 'Invalid API credential.' }, 400);
     const model = env.OPENAI_API_KEY ? env.OPENAI_MODEL || 'gpt-4.1-mini' : String(body.model || activeConnection?.model || 'gpt-4.1-mini');
     if (!/^[a-zA-Z0-9._:-]{1,100}$/.test(model)) return json({ error: 'Invalid model name.' }, 400);
+    const freeform = !connectionCheck && (body.visualProtocol === 5 || refinementRequest);
+    let refinementScope = null;
+    if (refinementRequest) {
+      try {
+        refinementScope = validateFreeformDrawing(body.scope);
+        if (body.scope_id !== refinementScope.id || !Number.isInteger(body.base_version) || body.base_version < 1 || body.base_version > 1000000) throw Error();
+      } catch { return json({ error: 'The drawing refinement scope is invalid.' }, 400); }
+    }
     const explanatory = !connectionCheck && body.visualProtocol === 4;
     const behavioral = !connectionCheck && (body.visualProtocol === 3 || explanatory);
     const rich = !connectionCheck && (body.visualProtocol === 2 || behavioral);
     let previous;
-    try { previous = explanatory && Array.isArray(body.previous?.illustrations) ? validateExplanationScene(body.previous) : behavioral && Array.isArray(body.previous?.behaviors) ? validateBehaviorScene(body.previous) : rich && Array.isArray(body.previous?.groups) ? validateRichScene(body.previous) : validateScene(body.previous); } catch { previous = { title: '', type: 'flow', nodes: [], edges: [] }; }
+    try { previous = freeform ? validateFreeformScene(body.previous?.type === 'freeform' ? body.previous : { title: '', type: 'freeform', drawings: [] }) : explanatory && Array.isArray(body.previous?.illustrations) ? validateExplanationScene(body.previous) : behavioral && Array.isArray(body.previous?.behaviors) ? validateBehaviorScene(body.previous) : rich && Array.isArray(body.previous?.groups) ? validateRichScene(body.previous) : validateScene(body.previous); } catch { previous = { title: '', type: 'flow', nodes: [], edges: [] }; }
     if (rich && !previous.nodes.length) previous.title = '';
     const layout = (rich ? ['auto', ...richLayouts] : ['auto', 'flow', 'architecture', 'mindmap', 'cards']).includes(body.layout) ? body.layout : 'auto';
-    const semantic = !connectionCheck && (body.visualProtocol === 1 || rich);
+    const semantic = !connectionCheck && (body.visualProtocol === 1 || rich || freeform);
     const changeStart = Number.isInteger(body.changeStart) && body.changeStart >= 0 && body.changeStart <= body.transcript?.length ? body.changeStart : 0;
-    const visualInput = semantic ? {
-      requested_layout: layout, previous_scene: previous,
+    const visualInput = refinementRequest ? {
+      scope_id: refinementScope.id, base_version: body.base_version, scope: refinementScope,
+      pass: Number.isInteger(body.pass) ? Math.min(2, Math.max(1, body.pass)) : 1,
+      context: body.context && typeof body.context === 'object' ? {
+        title: sceneText(body.context.title).slice(0, 120),
+        scope_description: refinementScope.description,
+        neighboring_scopes: Array.isArray(body.context.neighboring_scopes) ? body.context.neighboring_scopes.slice(0, 4).map(n => ({ id: sceneText(n.id).slice(0, 80), label: sceneText(n.label).slice(0, 100), description: sceneText(n.description).slice(0, 600) })) : []
+      } : {}, recent_context: body.transcript.slice(-6000)
+    } : semantic ? {
+      requested_layout: layout, previous_scene: freeform ? { title: previous.title, type: 'freeform', drawings: previous.drawings } : previous,
       change_type: ['addition', 'revision', 'presentation'].includes(body.changeType) ? body.changeType : 'revision',
       recent_context: body.transcript.slice(Math.max(0, changeStart - 2400), changeStart),
       latest_change: body.transcript.slice(changeStart)
@@ -171,10 +190,10 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
       upstream = await fetcher('https://api.openai.com/v1/responses', {
         method: 'POST', signal: AbortSignal.any([request.signal, AbortSignal.timeout(35000)]),
         headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: JSON.stringify(connectionCheck ? { model, store: false, max_output_tokens: 32, input: 'Reply with the single word ready.' } : { model, stream: true, store: false, ...(behavioral && /^gpt-4\.1(?:-|$)/.test(model) ? { temperature: 0.2 } : {}), max_output_tokens: explanatory ? 6000 : rich ? 4200 : semantic ? 3000 : 2400,
-          instructions: explanatory ? richGenerationInstructions + behaviorInstructions + explanationInstructions : behavioral ? richGenerationInstructions + behaviorInstructions : rich ? richGenerationInstructions : semantic ? instructions + semanticInstructions : instructions,
+        body: JSON.stringify(connectionCheck ? { model, store: false, max_output_tokens: 32, input: 'Reply with the single word ready.' } : { model, stream: true, store: false, ...((behavioral || freeform) && /^gpt-4\.1(?:-|$)/.test(model) ? { temperature: 0.2 } : {}), max_output_tokens: refinementRequest ? 2600 : freeform ? 3400 : explanatory ? 6000 : rich ? 4200 : semantic ? 3000 : 2400,
+          instructions: refinementRequest ? freeformRefinementInstructions : freeform ? freeformMainInstructions : explanatory ? richGenerationInstructions + behaviorInstructions + explanationInstructions : behavioral ? richGenerationInstructions + behaviorInstructions : rich ? richGenerationInstructions : semantic ? instructions + semanticInstructions : instructions,
           input: [{ role: 'user', content: JSON.stringify(visualInput) }],
-          text: { format: { type: 'json_schema', name: semantic ? 'live_visual_decision' : 'live_visual_scene', strict: true, schema: explanatory ? explanationDecisionSchema : behavioral ? behaviorDecisionSchema : rich ? richDecisionSchema : semantic ? visualDecisionSchema : sceneSchema } }
+          text: { format: { type: 'json_schema', name: refinementRequest ? 'scoped_visual_refinement' : semantic ? 'live_visual_decision' : 'live_visual_scene', strict: true, schema: refinementRequest ? freeformRefinementSchema : freeform ? freeformDecisionSchema : explanatory ? explanationDecisionSchema : behavioral ? behaviorDecisionSchema : rich ? richDecisionSchema : semantic ? visualDecisionSchema : sceneSchema } }
         })
       });
     } catch (error) { return json({ error: error.name === 'TimeoutError' ? 'The model timed out. Try again.' : 'Could not reach the model. Check the connection and try again.' }, 502); }

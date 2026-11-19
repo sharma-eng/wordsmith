@@ -109,6 +109,7 @@ export class PixiStage {
     } else return null;
     if (element.hasAttribute('data-measured-value')) object.label = 'measured-bar';
     object.alpha *= pixiNumber(element, 'opacity', 1); this.transform(element, object);
+    if (element.hasAttribute('data-freeform-motion')) object.freeformMotion = { kind: element.getAttribute('data-freeform-motion'), x: object.x, y: object.y, alpha: object.alpha };
     return object;
   }
   rebuild(container, element) { this.clearChildren(container); if (!element) return; const content = this.convert(element); if (content) container.addChild(content); }
@@ -128,7 +129,11 @@ export class PixiStage {
           container.addChild(halo, content, pool); this.nodeLayer.addChild(container);
           record = { container, halo, content, pool, signature: '', born: now }; this.nodes.set(id, record);
         }
-        if (record.signature !== model.signature) { this.rebuild(record.content, model.content); record.signature = model.signature; record.frameKey = ''; }
+        if (record.signature !== model.signature) {
+          this.rebuild(record.content, model.content); record.signature = model.signature; record.frameKey = '';
+          record.freeformMotion = [];
+          const visit = object => { if (object.freeformMotion && object.freeformMotion.kind !== 'none') record.freeformMotion.push(object); for (const child of object.children || []) visit(child); }; visit(record.content);
+        }
         record.container.position.set(model.point.x, model.point.y);
         record.halo.clear();
         if (geometry.focusIds.includes(id) && !model.suppressHalo) {
@@ -370,8 +375,15 @@ export class PixiStage {
       const box = this.svg.viewBox.baseVal, width = this.app.screen.width, height = this.app.screen.height;
       const scale = Math.min(width / Math.max(1, box.width), height / Math.max(1, box.height));
       this.root.scale.set(scale); this.root.position.set((width - box.width * scale) / 2 - box.x * scale, (height - box.height * scale) / 2 - box.y * scale);
-      let entering = false;
-      for (const record of this.nodes.values()) { const progress = reduced ? 1 : Math.min(1, (now - record.born) / 420); record.container.alpha = progress; if (progress < 1) entering = true; }
+      let entering = false, freeformMoving = false;
+      for (const record of this.nodes.values()) {
+        const progress = reduced || this.geometry.scene?.type === 'freeform' ? 1 : Math.min(1, (now - record.born) / 420); record.container.alpha = progress; if (progress < 1) entering = true;
+        for (const object of record.freeformMotion || []) {
+          const m = object.freeformMotion, wave = Math.sin(now / 900);
+          object.x = m.x; object.y = m.y; object.alpha = m.alpha;
+          if (!reduced) { if (m.kind === 'float') object.y += wave * 3; if (m.kind === 'pulse') object.alpha *= .88 + .12 * wave; freeformMoving = true; }
+        }
+      }
       for (const record of this.edges.values()) {
         const path = record.model.path, d = path.getAttribute('d') || '', progress = reduced ? 1 : Math.min(1, (now - record.born) / 600);
         const focused = this.geometry.focusIds.includes(record.model.edge.from) && this.geometry.focusIds.includes(record.model.edge.to), signature = d + ':' + progress.toFixed(3) + ':' + focused;
@@ -393,7 +405,7 @@ export class PixiStage {
       this.surface.dataset.wraps = String(plan.wraps.length);
       this.app.renderer.render({ container: this.app.stage });
       this.dirty = false;
-      if ((reduced || (!this.world.moving && !this.explanationWorld.moving)) && !entering) this.app.ticker.stop();
+      if ((reduced || (!this.world.moving && !this.explanationWorld.moving && !freeformMoving)) && !entering) this.app.ticker.stop();
     } catch (error) { this.fallback(error); }
   }
   exportOverlay(svg) {

@@ -2,6 +2,7 @@ import { positionScene } from './scene.mjs';
 import { richPositionScene, richNodeSize } from './rich-scene.mjs';
 import { visualElement, visualTextLines, visualPalette, renderRichNode } from './visual-components.mjs';
 import { explanationPositionScene, explanationNodeSize, renderExplanationNode, renderExplanationBackdrop, illustrationFor } from './explanation-components.mjs';
+import { freeformPositions, renderFreeformDrawing } from './freeform.mjs';
 
 const canvasNS = 'http://www.w3.org/2000/svg';
 function canvasElement(tag, attrs = {}, text) {
@@ -203,6 +204,8 @@ export class CanvasRenderer {
     }
   }
   paint(next, { layout = next.type, compact = false, focusIds = [], partial = false } = {}) {
+    if (next.type === 'freeform') { this.paintFreeform(next, { compact, focusIds, partial }); return; }
+    if (this.scene?.type === 'freeform') this.clear();
     if (!next.nodes.length) { this.clear(); return; }
     this.cancelFrame();
     if (!this.scene) this.initialize(next.title);
@@ -310,6 +313,36 @@ export class CanvasRenderer {
       this.frame = progress < 1 ? window.requestAnimationFrame(frame) : null;
     };
     frame(start);
+  }
+  paintFreeform(next, { compact = false, focusIds = [], partial = false } = {}) {
+    if (!next.drawings.length) { this.clear(); return; }
+    if (this.scene && this.scene.type !== 'freeform') this.clear();
+    this.cancelFrame(); if (!this.scene) this.initialize(next.title);
+    this.scene = next; this.compact = compact; this.layout = 'freeform'; this.title.textContent = next.title;
+    this.svg.setAttribute('data-composition', 'freeform'); this.svg.setAttribute('data-rich', 'true');
+    const positions = freeformPositions(next), present = new Set(next.drawings.map(d => d.id));
+    for (const [id, record] of this.nodes) if (!present.has(id)) { record.group.remove(); this.nodes.delete(id); }
+    for (const drawing of next.drawings) {
+      const signature = JSON.stringify(drawing), point = positions.points.get(drawing.id), node = next.nodes.find(n => n.id === drawing.id);
+      let record = this.nodes.get(drawing.id);
+      if (!record) {
+        const group = canvasElement('g', { 'data-node': drawing.id, class: 'canvas-concept', 'data-freeform-scope': drawing.id });
+        const halo = canvasElement('rect', { class: 'concept-halo', fill: 'none', stroke: '#cb6545', 'stroke-width': 1, 'stroke-opacity': .22, rx: 12, opacity: 0, 'pointer-events': 'none' });
+        const content = renderFreeformDrawing(drawing); group.append(halo, content); this.nodeLayer.append(group);
+        record = { group, halo, content, point: { ...point }, target: point, signature, semanticSignature: signature, suppressHalo: true }; this.nodes.set(drawing.id, record);
+      } else if (record.signature !== signature) {
+        const content = renderFreeformDrawing(drawing);
+        record.content.replaceChildren(...Array.from(content.children)); record.signature = record.semanticSignature = signature;
+      }
+      record.node = node; record.drawing = drawing; record.size = { width: drawing.width, height: drawing.height };
+      record.point = { ...point }; record.target = point; record.origin = point;
+      record.halo.setAttribute('x', -drawing.width / 2 - 8); record.halo.setAttribute('y', -drawing.height / 2 - 8);
+      record.halo.setAttribute('width', drawing.width + 16); record.halo.setAttribute('height', drawing.height + 16);
+    }
+    this.targetSize = this.size = { width: positions.width, height: positions.height };
+    if (focusIds.length) this.focus(focusIds, false);
+    else if (!partial) this.focus(this.focusIds.filter(id => present.has(id)), false);
+    this.draw();
   }
   draw() {
     for (const record of this.regions.values()) {

@@ -9,6 +9,11 @@ import { pressureStory } from './behavior-demo.mjs';
 import { explanationExamples } from './explanation-examples.mjs';
 import { validateExplanationScene } from './explanations.mjs';
 import { LiveEngine, consumeResponses } from './live-engine.mjs';
+import { validateFreeformScene, partialFreeformDecision, applyRefinementDrawing } from './freeform.mjs';
+import { rebaseMainDecision, rebaseMainPreview } from './cursor-patches.mjs';
+import { RefinementEngine } from './refinement-engine.mjs';
+import { CursorOverlay, drawingCursorPoint } from './cursor-overlay.mjs';
+import { completeObjects } from './scene.mjs';
 
 const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
 const empty = () => ({ title: 'Untitled thought', type: 'flow', nodes: [], edges: [] });
@@ -17,6 +22,7 @@ let demoTimer = null, storyTimer = null, storyIndex = 0, listening = false, mute
 let modelError = false, connectionBusy = false, connectionAttempt = 0, connectionController = null, connectionFocus = null;
 let sampleMode = false, generationStart = 0, firstComponent = false, fitted = { width: 1100, height: 660 }, zoom = 1;
 let panX = 0, panY = 0, drag = null, interpretedTranscript = '', interpretedLayout = 'auto', cameraFollowing = true, manualFrame = null, pixiStage = null;
+let freeformMode = true, cursorOverlay = null, refiner = null, refinementCancelled = false, refinementError = '', mainTouched = new Set();
 
 const examples = [
   { label: 'System architecture', text: 'We have a frontend that calls an API. The API writes to Postgres and publishes events to a queue. A worker consumes the queue and sends emails.', scene: { title: 'An event-driven application', type: 'architecture', nodes: [
@@ -80,7 +86,7 @@ function svgEl(tag, attrs = {}, text) {
   if (text !== undefined) element.textContent = text;
   return element;
 }
-const camera = new CanvasCamera($('visual'), () => pixiStage?.invalidate());
+const camera = new CanvasCamera($('visual'), () => { pixiStage?.invalidate(); cursorOverlay?.draw(); });
 function view() {
   $('follow').setAttribute('aria-pressed', String(cameraFollowing));
   $('zoom-level').textContent = Math.round(zoom * 100) + '%';
@@ -112,25 +118,29 @@ function stopFollowing() {
 
 const canvas = new CanvasRenderer($('visual'), size => { fitted = size; view(); });
 pixiStage = new PixiStage($('visual'), $('canvas'), canvas);
+cursorOverlay = new CursorOverlay($('cursor-overlay'), $('canvas'), camera);
 canvas.onDraw = () => pixiStage.sync();
 function render(next, { remember = false, focusIds = [], partial = false } = {}) {
   if (remember && !sameScene(next, committed)) { history.push(committed); history = history.slice(-30); committed = next; }
   const unchanged = sameScene(next, scene);
   scene = next;
-  const illustrated = !!next.illustrations?.length, algorithm = next.illustrations?.some(i => i.kind === 'algorithm' && i.steps.length);
-  $('motion-caption').hidden = !next.behaviors?.length && !illustrated;
+  document.body.dataset.scene = next.type;
+  cursorOverlay.setScene(next);
+  $('refinement-controls').hidden = next.type !== 'freeform' || !next.nodes.length;
+  const illustrated = !!next.illustrations?.length, algorithm = next.illustrations?.some(i => i.kind === 'algorithm' && i.steps.length), freeMotion = next.drawings?.some(d => d.primitives.some(p => p.motion !== 'none'));
+  $('motion-caption').hidden = !next.behaviors?.length && !illustrated && !freeMotion;
   $('motion-caption').textContent = next.illustrations?.some(i => i.kind === 'chart') ? 'Values as stated' : next.type === 'balance' ? 'Qualitative trade-off' : next.type === 'funnel' ? 'Illustrative shapes · not to scale' : algorithm ? 'Illustrative trace' : 'Illustrative motion';
-  $('illustration-controls').hidden = !illustrated && !next.behaviors?.length;
+  $('illustration-controls').hidden = !illustrated && !next.behaviors?.length && !freeMotion;
   $('next-frame').hidden = !algorithm; $('replay-motion').hidden = !algorithm;
   document.body.dataset.rich = String(Array.isArray(next.groups));
   document.body.classList.toggle('has-scene', next.nodes.length > 0);
   $('empty-state').hidden = next.nodes.length > 0;
   $('visual').setAttribute('data-empty', String(!next.nodes.length));
   $('canvas-title').textContent = next.title;
-  $('count').textContent = `${next.nodes.length} components · ${next.edges.length} ${next.edges.length === 1 ? 'connection' : 'connections'}`;
+  $('count').textContent = next.type === 'freeform' ? `${next.drawings.length} drawings · ${next.drawings.reduce((n, d) => n + d.primitives.length, 0)} marks` : `${next.nodes.length} components · ${next.edges.length} ${next.edges.length === 1 ? 'connection' : 'connections'}`;
   $('undo').disabled = !history.length;
   if (!next.nodes.length) { panX = panY = 0; canvas.clear(); return; }
-  const effectiveLayout = layout === 'auto' ? next.type : layout;
+  const effectiveLayout = next.type === 'freeform' ? 'freeform' : layout === 'auto' ? next.type : layout;
   const compact = typeof window.innerWidth === 'number' && window.innerWidth < 600;
   if (unchanged && canvas.scene && canvas.layout === effectiveLayout && canvas.compact === compact) {
     if (focusIds.length) { canvas.focus(focusIds); view(); }
@@ -140,16 +150,63 @@ function render(next, { remember = false, focusIds = [], partial = false } = {})
   canvas.paint(next, { layout: effectiveLayout, compact, focusIds, partial });
 }
 
+function updateRefinementStatus() {
+  if (!refiner) return;
+  const status = refiner.snapshot(), active = status.active, pending = refiner.pendingCount;
+  $('refinement-status').textContent = refinementError ? 'Refinement paused · ' + refinementError : status.paused ? 'Refinements paused' : refinementCancelled || status.cancelled ? 'Refinements cancelled' : active ? `${active} cursor${active === 1 ? '' : 's'} refining earlier drawings` : status.mainBusy && pending ? 'Main cursor has priority' : pending ? 'Refinements queued' : 'Drawing up to date';
+  $('pause-refinement').textContent = status.paused || status.cancelled || refinementCancelled ? 'Resume' : 'Pause refinements';
+  $('pause-refinement').setAttribute('aria-pressed', String(status.paused));
+}
+function replaceDrawing(value, drawing) {
+  if (value.type !== 'freeform' || !value.drawings.some(d => d.id === drawing.id)) return value;
+  return validateFreeformScene({ ...value, drawings: value.drawings.map(d => d.id === drawing.id ? drawing : d) });
+}
+refiner = new RefinementEngine({
+  run: generateRefinement,
+  apply({ scope_id, response, workerId }) {
+    const drawing = scene.type === 'freeform' && scene.drawings.find(d => d.id === scope_id);
+    if (!drawing || sampleMode) return false;
+    const next = applyRefinementDrawing(drawing, response);
+    if (JSON.stringify(next) === JSON.stringify(drawing)) return false;
+    // Preserve the main cursor's latest focus and all independent draft scopes.
+    const focusIds = [...canvas.focusIds], visible = replaceDrawing(scene, next);
+    committed = replaceDrawing(committed, next);
+    render(visible, { focusIds, partial: true });
+    cursorOverlay.activity({ id: workerId, state: 'progress', scopeId: scope_id, label: next.label, point: drawingCursorPoint(next, response.primitives.at(-1)) });
+    return next;
+  },
+  onActivity(activity) { cursorOverlay.activity(activity); updateRefinementStatus(); },
+  onError(error) { refinementError = error.message || 'The model could not refine this drawing.'; refiner.setPaused(true); updateRefinementStatus(); }
+});
+function commitMainScopes(next, changedIds, partial) {
+  changedIds.forEach(id => mainTouched.add(id));
+  refiner.commitMain(next, { transcript: $('transcript').value, changedIds, mainBusy: true });
+  if (refinementCancelled) refiner.cancel();
+  const latest = next.drawings.find(d => d.id === changedIds.at(-1)) || next.drawings.at(-1);
+  if (latest) cursorOverlay.activity({ id: 'main', state: 'drawing', scopeId: latest.id, point: drawingCursorPoint(latest) });
+  updateRefinementStatus();
+}
+
 const engine = new LiveEngine({
   generate: generateScene,
+  onReset() { refiner.reset(); cursorOverlay.clear(); mainTouched.clear(); refinementError = ''; updateRefinementStatus(); },
   onState(state, error) {
     if (state === 'queued') $('render-status').textContent = engine.active ? 'LISTENING · NEW WORDS QUEUED' : 'MODEL UPDATE QUEUED';
     if (state !== 'queued') document.body.dataset.thinking = String(state === 'generating');
-    if (state === 'generating') { generationStart = performance.now(); firstComponent = false; $('render-status').textContent = 'MODEL IS THINKING…'; }
+    if (state === 'generating') {
+      generationStart = performance.now(); firstComponent = false; mainTouched.clear(); refinementCancelled = false;
+      refiner.setMainBusy(true); updateRefinementStatus();
+      if (freeformMode) cursorOverlay.activity({ id: 'main', state: 'composing', scopeId: canvas.focusIds[0] || '', point: undefined });
+      $('render-status').textContent = freeformMode ? 'MAIN CURSOR · SKETCHING…' : 'MODEL IS THINKING…';
+    }
+    if (['ready', 'held', 'focused', 'idle'].includes(state)) { cursorOverlay.activity({ id: 'main', state: 'done' }); refiner.setMainBusy(false); updateRefinementStatus(); }
     if (state === 'held') { $('render-status').textContent = 'LIVE · FOLLOWING ALONG'; $('latency').textContent = 'Keeping the picture steady'; }
     if (state === 'focused') { $('render-status').textContent = 'LIVE · FOLLOWING THIS THREAD'; $('latency').textContent = 'Attention, without a redraw'; }
     if (state === 'ready') { $('render-status').textContent = 'LIVE · ' + model; $('mode').textContent = 'AI connected · ' + model; }
     if (state === 'error') {
+      if (mainTouched.size) refiner.commitMain(committed, { changedIds: [...mainTouched], mainBusy: true });
+      refiner.cancel(); cursorOverlay.activity({ id: 'main', state: 'error' });
+      refiner.setMainBusy(false); updateRefinementStatus();
       modelError = true;
       render(committed);
       $('render-status').textContent = 'MODEL CONNECTION NEEDS ATTENTION';
@@ -158,8 +215,9 @@ const engine = new LiveEngine({
     }
   },
   onScene(next, meta) {
+    if (next.type === 'freeform') commitMainScopes(next, meta.changedIds || [], meta.partial);
     render(next, { remember: !meta.partial, focusIds: meta.focusIds, partial: meta.partial });
-    if (!firstComponent && next.nodes.length) { firstComponent = true; $('latency').textContent = ((performance.now() - generationStart) / 1000).toFixed(1) + ' s to first component'; }
+    if (!firstComponent && next.nodes.length) { firstComponent = true; $('latency').textContent = ((performance.now() - generationStart) / 1000).toFixed(1) + (next.type === 'freeform' ? ' s to first mark' : ' s to first component'); }
     if (!meta.partial) $('latency').textContent += ' · updated';
   },
   onFocus(ids) { canvas.focus(ids); view(); }
@@ -176,21 +234,37 @@ async function generateScene(transcript, signal, onPartial) {
   }
   const response = await fetch('/api/scene', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
     transcript, previous: prior, layout: requestedLayout, sessionKey, model,
-    visualProtocol: 4, changeStart: change?.start ?? transcript.length, changeType: layoutChanged ? 'presentation' : change.type
+    visualProtocol: freeformMode ? 5 : 4, changeStart: change?.start ?? transcript.length, changeType: layoutChanged ? 'presentation' : change.type
   }) });
   if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.error || 'Could not connect to the model. Try again.'); }
   let previousSignature = '';
   const output = await consumeResponses(response.body, text => {
     try {
-      const next = partialVisualDecision(text, prior, 4);
+      const preview = freeformMode ? partialFreeformDecision(text, prior) : null;
+      const next = preview ? rebaseMainPreview(preview, scene) : !freeformMode || /"scene"\s*:/.test(text) ? partialVisualDecision(text, prior, 4) : null;
       const signature = next && JSON.stringify(next);
       if (signature && signature !== previousSignature) { previousSignature = signature; onPartial(next); }
     } catch { /* Wait for the next complete, valid component. */ }
   });
   if (signal.aborted) throw new DOMException('The discussion changed.', 'AbortError');
-  const decision = readVisualDecision(JSON.parse(output), prior);
+  const raw = JSON.parse(output), decision = freeformMode && Array.isArray(raw.drawings) ? rebaseMainDecision(raw, prior, committed) : readVisualDecision(raw, prior);
   interpretedTranscript = transcript; interpretedLayout = requestedLayout;
   return decision;
+}
+
+async function generateRefinement({ scope, scope_id, base_version, transcript, context, signal, pass, onPartial }) {
+  const response = await fetch('/api/refine', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scope, scope_id, base_version, transcript: transcript || scope.description || scope.label, context, pass, model, sessionKey, visualProtocol: 5 }) });
+  if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.error || 'Could not refine this drawing.'); }
+  let signature = '';
+  const output = await consumeResponses(response.body, text => {
+    const action = /^\s*\{\s*"action"\s*:\s*"refine"/.test(text), id = /"scope_id"\s*:\s*"([\w-]+)"/.exec(text), version = /"base_version"\s*:\s*(\d+)/.exec(text);
+    if (!action || id?.[1] !== scope_id || Number(version?.[1]) !== base_version) return;
+    const primitives = completeObjects(text, 'primitives'); if (!primitives.length) return;
+    const next = { action: 'refine', scope_id, base_version, primitives, remove_ids: [] }, nextSignature = JSON.stringify(next);
+    if (nextSignature !== signature) { signature = nextSignature; onPartial(next); }
+  });
+  if (signal.aborted) throw new DOMException('Refinement cancelled.', 'AbortError');
+  return JSON.parse(output);
 }
 
 function updateTranscript() {
@@ -243,10 +317,21 @@ $('transcript').addEventListener('input', () => {
 });
 $('clear').onclick = resetCanvas;
 $('undo').onclick = () => { if (history.length) { engine.reset(); committed = history.pop(); render(committed); $('render-status').textContent = 'PREVIOUS VISUAL · AWAITING NEW WORDS'; } };
+function setDrawingMode(freeform) {
+  freeformMode = freeform; engine.reset(); interpretedTranscript = ''; layout = 'auto';
+  $('freeform-mode').setAttribute('aria-pressed', String(freeform)); $('catalog-mode').setAttribute('aria-pressed', String(!freeform));
+  $('view-menu').open = false;
+  if (!sampleMode && $('transcript').value.trim()) updateTranscript();
+}
+$('freeform-mode').onclick = () => setDrawingMode(true);
+$('catalog-mode').onclick = () => setDrawingMode(false);
+$('pause-refinement').onclick = () => { refinementError = ''; const resume = refiner.paused || refiner.cancelled || refinementCancelled; refinementCancelled = false; refiner.setPaused(!resume); updateRefinementStatus(); };
+$('cancel-refinement').onclick = () => { refinementCancelled = true; refiner.cancel(); updateRefinementStatus(); };
 $('tabs').onclick = event => {
   const button = event.target.closest('[data-type]'); if (!button) return;
   panX = panY = 0; zoom = 1; manualFrame = null; cameraFollowing = false;
   layout = button.dataset.type;
+  if (layout !== 'auto') { freeformMode = false; $('freeform-mode').setAttribute('aria-pressed', 'false'); $('catalog-mode').setAttribute('aria-pressed', 'true'); }
   document.querySelectorAll('[data-type]').forEach(item => item.classList.toggle('active', item === button));
   render(scene);
   if (!sampleMode && (serverReady || sessionKey) && $('transcript').value.trim()) { engine.reset(); engine.submit($('transcript').value); }
