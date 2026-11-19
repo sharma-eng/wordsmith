@@ -18,12 +18,13 @@ for (const [name, type] of Object.entries({ 'index.html': 'text/html; charset=ut
     const engine = fs.readFileSync('client/live-engine.mjs', 'utf8').replace(/^export /gm, '');
     const understanding = fs.readFileSync('client/understanding.mjs', 'utf8').replace(/^import .*?;\n/gm, '').replace(/^export /gm, '');
     const canvas = fs.readFileSync('client/canvas.mjs', 'utf8').replace(/^import .*?;\n/gm, '').replace(/^export /gm, '');
-    const richer = ['rich-scene.mjs', 'behaviors.mjs', 'visual-components.mjs', 'camera.mjs', 'pixi-stage.mjs', 'behavior-demo.mjs'].map(name => fs.readFileSync('client/' + name, 'utf8').replace(/^import .*?;\n/gm, '').replace(/^export /gm, '')).join('\n');
+    const richer = ['rich-scene.mjs', 'behaviors.mjs', 'explanations.mjs', 'visual-components.mjs', 'explanation-components.mjs', 'camera.mjs', 'pixi-stage.mjs', 'behavior-demo.mjs', 'explanation-examples.mjs'].map(name => fs.readFileSync('client/' + name, 'utf8').replace(/^import .*?;\n/gm, '').replace(/^export /gm, '')).join('\n');
     const app = content.replace(/^import .*?;\n/gm, '');
     content = '(function () { \"use strict\";\n' + sharedClient + '\n' + richer + '\n' + understanding + '\n' + canvas + '\n' + engine + '\n' + app + '\n})();';
   }
   files[name === 'index.html' ? '/' : '/' + name] = { type, content };
 }
+for (const name of ['explanations.mjs', 'explanation-components.mjs', 'explanation-examples.mjs']) files['/' + name] = { type: 'text/javascript; charset=utf-8', content: fs.readFileSync('client/' + name, 'utf8') };
 for (const name of fs.readdirSync('client/fonts')) {
   if (name.endsWith('.woff2')) files['/fonts/' + name] = { type: 'font/woff2', base64: fs.readFileSync('client/fonts/' + name).toString('base64') };
   else if (name.endsWith('.txt')) files['/fonts/' + name] = { type: 'text/plain; charset=utf-8', content: fs.readFileSync('client/fonts/' + name, 'utf8') };
@@ -31,6 +32,7 @@ for (const name of fs.readdirSync('client/fonts')) {
 let shared = fs.readFileSync('client/scene.mjs', 'utf8').replace(/^export /gm, '');
 shared += '\n' + fs.readFileSync('client/rich-scene.mjs', 'utf8').replace(/^import .*?;\n/gm, '').replace(/^export /gm, '');
 shared += '\n' + fs.readFileSync('client/behaviors.mjs', 'utf8').replace(/^import .*?;\n/gm, '').replace(/^export /gm, '');
+shared += '\n' + fs.readFileSync('client/explanations.mjs', 'utf8').replace(/^import .*?;\n/gm, '').replace(/^export /gm, '');
 shared += '\n' + fs.readFileSync('client/understanding.mjs', 'utf8').replace(/^import .*?;\n/gm, '').replace(/^export /gm, '');
 const credentialStore = fs.readFileSync('worker/connection-store.mjs', 'utf8').replace(/^export /gm, '');
 let worker = fs.readFileSync('worker/index.mjs', 'utf8').replace(/^import .*?;\n/gm, '');

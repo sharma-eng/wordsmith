@@ -1,6 +1,7 @@
 import { positionScene } from './scene.mjs';
 import { richPositionScene, richNodeSize } from './rich-scene.mjs';
 import { visualElement, visualTextLines, visualPalette, renderRichNode } from './visual-components.mjs';
+import { explanationPositionScene, explanationNodeSize, renderExplanationNode, renderExplanationBackdrop, illustrationFor } from './explanation-components.mjs';
 
 const canvasNS = 'http://www.w3.org/2000/svg';
 function canvasElement(tag, attrs = {}, text) {
@@ -25,7 +26,7 @@ function canvasLines(text, width, max = 2) {
 
 function canvasLayout(scene, layout, compact) {
   if (Array.isArray(scene.groups)) {
-    const positions = richPositionScene(scene, layout, compact), header = compact ? 120 : 100;
+    const positions = explanationPositionScene(scene, layout, compact) || richPositionScene(scene, layout, compact), header = compact ? 120 : 100;
     for (const point of positions.points.values()) point.y += header;
     for (const region of positions.regions) region.y += header;
     for (const mark of positions.decorations) { mark.y += header; if (mark.y2 !== undefined) mark.y2 += header; }
@@ -130,13 +131,14 @@ export class CanvasRenderer {
     const defs = canvasElement('defs'); defs.append(marker);
     this.regionLayer = canvasElement('g', { class: 'canvas-regions' });
     this.markLayer = canvasElement('g', { class: 'canvas-story' });
+    this.explanationLayer = canvasElement('g', { class: 'canvas-explanations' });
     this.heading = canvasElement('g', { class: 'canvas-heading' });
     this.edgeLayer = canvasElement('g', { class: 'canvas-connections' });
     this.nodeLayer = canvasElement('g', { class: 'canvas-concepts' });
-    this.svg.append(this.title, defs, this.regionLayer, this.markLayer, this.edgeLayer, this.nodeLayer, this.heading);
+    this.svg.append(this.title, defs, this.regionLayer, this.explanationLayer, this.markLayer, this.edgeLayer, this.nodeLayer, this.heading);
   }
-  nodeContent(node, compact, rich = false) {
-    if (rich) return renderRichNode(node, compact);
+  nodeContent(node, compact, rich = false, scene = null) {
+    if (rich) return (scene && renderExplanationNode(node, scene, compact)) || renderRichNode(node, compact);
     const group = canvasElement('g', { class: 'concept-content' }), color = '#fbfaf6';
     const proposed = /^Proposed\b/i.test(node.detail);
     const outline = proposed ? { 'stroke-dasharray': '4 3' } : {};
@@ -194,7 +196,7 @@ export class CanvasRenderer {
     for (const [id, record] of this.marks) if (!marks.has(id)) { record.group.remove(); this.marks.delete(id); }
     this.heading.replaceChildren();
     if (Array.isArray(next.groups)) {
-      const label = ({ flow: 'THE FLOW OF AN IDEA', architecture: 'A SYSTEM, TAKING SHAPE', mindmap: 'CONNECTED THINKING', cards: 'THE ESSENTIAL IDEAS', timeline: 'A STORY IN SEQUENCE', comparison: 'OPTIONS AND TRADEOFFS', layers: 'HOW THE PIECES FIT' })[layout];
+      const label = ({ flow: 'THE FLOW OF AN IDEA', architecture: 'A SYSTEM, TAKING SHAPE', mindmap: 'CONNECTED THINKING', cards: 'THE ESSENTIAL IDEAS', timeline: 'A STORY IN SEQUENCE', comparison: 'OPTIONS AND TRADEOFFS', layers: 'HOW THE PIECES FIT', journey: 'THROUGH SOMEONE’S EYES', causal: 'ONE THING LEADS TO ANOTHER', transformation: 'FROM HERE TO WHAT COMES NEXT', algorithm: 'A THOUGHT, STEP BY STEP', chart: 'THE NUMBERS YOU DESCRIBED', funnel: 'FROM POSSIBILITIES TO A CHOICE', balance: 'HOLDING TWO IDEAS IN BALANCE' })[layout];
       this.heading.append(canvasElement('text', { x: 40, y: 22, 'font-family': 'IBM Plex Mono, monospace', 'font-size': 9, 'letter-spacing': 1.5, fill: '#7a8277' }, label));
       const font = compact ? 29 : 40, width = Math.max(18, Math.floor((positions.width - 80) / (font * .48)));
       visualTextLines(next.title, width, 2).forEach((line, index) => this.heading.append(canvasElement('text', { x: 40, y: 64 + index * (font + 2), 'font-family': 'Instrument Serif, Georgia, serif', 'font-size': font, fill: '#30362f' }, line)));
@@ -219,13 +221,13 @@ export class CanvasRenderer {
     }
     for (const node of next.nodes) {
       const target = positions.points.get(node.id), semanticSignature = JSON.stringify(node);
-      const signature = JSON.stringify([semanticSignature, compact, rich]);
-      const size = rich ? richNodeSize(node) : { width: 210, height: 110 };
+      const signature = JSON.stringify([semanticSignature, compact, rich, illustrationFor(next, node), next.type === 'chart' ? next.nodes.map(n => [n.id, n.value]) : null]);
+      const size = rich ? explanationNodeSize(node, next, compact) : { width: 210, height: 110 };
       let record = this.nodes.get(node.id);
       if (!record) {
         const group = canvasElement('g', { 'data-node': node.id, class: 'canvas-concept' });
         const halo = canvasElement('rect', { class: 'concept-halo', x: -115, y: -66, width: 230, height: 132, rx: 16, fill: '#cb4b31', 'fill-opacity': .045, stroke: '#cb4b31', 'stroke-width': .9, 'stroke-opacity': .28, opacity: 0, 'pointer-events': 'none' });
-        const content = this.nodeContent(node, compact, rich);
+        const content = this.nodeContent(node, compact, rich, next);
         group.append(halo, content); this.nodeLayer.append(group);
         // New thoughts unfold near their destination, keeping established ideas
         // anchored instead of flying across the canvas.
@@ -233,13 +235,21 @@ export class CanvasRenderer {
         this.nodes.set(node.id, record); added.push(node.id);
         this.animate(content, [{ opacity: 0 }, { opacity: 1 }], { duration: rich ? 520 : 430, delay: rich ? Math.min(3, added.length - 1) * 45 : 0, fill: 'backwards', easing: 'ease-out' });
       } else if (record.signature !== signature) {
-        const content = this.nodeContent(node, compact, rich);
+        const content = this.nodeContent(node, compact, rich, next);
         record.content.replaceChildren(...Array.from(content.children)); record.signature = signature;
         if (record.semanticSignature !== semanticSignature) changed.push(node.id);
         record.semanticSignature = semanticSignature;
         this.animate(record.content, [{ opacity: .45 }, { opacity: 1 }], { duration: 280, easing: 'ease-out' });
       }
       record.group.setAttribute('data-rich', String(rich)); record.group.setAttribute('data-state', node.state || 'normal');
+      record.node = node;
+      const illustration = illustrationFor(next, node), roundHalo = ['journey', 'cause', 'concept'].includes(illustration?.kind);
+      record.suppressHalo = ['chart', 'funnel', 'balance'].includes(illustration?.kind);
+      if (record.halo.localName && record.halo.localName !== (roundHalo ? 'circle' : 'rect')) {
+        record.halo = canvasElement(roundHalo ? 'circle' : 'rect', { class: 'concept-halo', fill: '#cb4b31', 'fill-opacity': .035, stroke: '#cb4b31', 'stroke-width': .9, 'stroke-opacity': .28, opacity: 0 });
+        record.group.replaceChildren(record.halo, record.content);
+      }
+      if (roundHalo) { record.halo.setAttribute('cx', 0); record.halo.setAttribute('cy', -25); record.halo.setAttribute('r', illustration.kind === 'cause' ? 87 : node.emphasis === 'hero' ? 91 : 73); }
       record.content.setAttribute('data-kind', node.kind);
       if (rich && (added.includes(node.id) || changed.includes(node.id))) {
         const meter = record.content.querySelector?.('[data-meter]');
@@ -313,6 +323,7 @@ export class CanvasRenderer {
       else record.group.setAttribute('transform', `translate(${p.x} ${p.y})`);
     }
     for (const record of this.nodes.values()) record.group.setAttribute('transform', `translate(${record.point.x} ${record.point.y})`);
+    if (this.explanationLayer) this.explanationLayer.replaceChildren(...Array.from(renderExplanationBackdrop(this.scene || { nodes: [], illustrations: [] }, this.nodes, this.compact).children));
     for (const record of this.edges.values()) {
       const a = this.nodes.get(record.edge.from)?.point, b = this.nodes.get(record.edge.to)?.point;
       if (!a || !b) continue;
@@ -337,7 +348,7 @@ export class CanvasRenderer {
     for (const [id, record] of this.nodes) {
       const active = next.includes(id);
       record.group.setAttribute('data-focused', String(active));
-      record.halo.setAttribute('opacity', active ? 1 : 0);
+      record.halo.setAttribute('opacity', active && !record.suppressHalo ? 1 : 0);
       if (active && changed && pulse) this.animate(record.halo, [{ opacity: .1 }, { opacity: 1, offset: .35 }, { opacity: .7 }, { opacity: 1 }], { duration: 1050, easing: 'ease-out' });
     }
     for (const record of this.edges.values()) record.group.setAttribute('data-focused', String(next.includes(record.edge.from) && next.includes(record.edge.to)));

@@ -1,7 +1,8 @@
 import { sceneSchema, validateScene } from '../client/scene.mjs';
-import { visualDecisionSchema, richDecisionSchema, behaviorDecisionSchema } from '../client/understanding.mjs';
+import { visualDecisionSchema, richDecisionSchema, behaviorDecisionSchema, explanationDecisionSchema } from '../client/understanding.mjs';
 import { validateRichScene, richLayouts } from '../client/rich-scene.mjs';
 import { validateBehaviorScene } from '../client/behaviors.mjs';
+import { validateExplanationScene } from '../client/explanations.mjs';
 import { readRememberedConnection, rememberConnection, forgetConnectionCookie, readAppConnection, saveAppConnection, forgetAppConnection } from './connection-store.mjs';
 
 const instructions = `You are the visual thinking partner in a live meeting. Read the ongoing transcript and maintain a concise, useful diagram of the ideas being discussed. You must reason about the meaning of ordinary spoken language, NOT turn sentences into boxes.
@@ -76,6 +77,21 @@ For a queue -> worker pool -> API route, end the existing upstream request flow 
 After 'remove the queue and workers; requests call the API synchronously', remove obsolete nodes, accumulation and parallel behaviors, but reuse the request flow ID for the supported direct source -> API route with via="" and state=running. Synchronous means an unbuffered call, not stopped traffic; do not return behaviors=[] while active requests are still described.
 CONTAINMENT CHECK: These network examples do not limit the catalog to processing systems. An explicit 'decorator wraps the handler' MUST include a wrap behavior; the renderer needs it to actually enclose the handler, and a Wraps arrow alone does not do that. Example: 'A validation decorator wraps the request handler and adds logging around the call' => decorator and handler code nodes plus {"id":"handler-scope","kind":"wrap","sources":["decorator"],"targets":["handler"],"via":"","state":"running","quantity":null,"label":"Validation and logging"}. Adapt IDs to the scene. Do not return behaviors=[] for this explicit containment; wrap is valid for conceptual coding patterns as well as physical boundaries.`;
 
+const explanationInstructions = `
+VISUAL EXPLANATION PROTOCOL 4: You can now act out the speaker's ideas with a richer visual vocabulary. This extends the earlier forms. Choose one coherent scene, not a new unrelated picture for each sentence. The required scene fields, in streaming order, are title, type, groups, nodes, edges, behaviors, illustrations. The ordinary rich nodes and processing behaviors remain available. Return illustrations=[] for an ordinary processing diagram. Pick a special form whenever the speech clearly describes the corresponding meaning; do not reduce all explanations to process cards.
+Each illustration has a stable id, kind, node_ids in meaningful order, label, state (running, paused, proposed), variant (default, bars, line, array, stack, pointers), and steps. All fields are required. At most 3 illustrations, normally one. Reference only existing nodes. steps=[] except for an algorithm trace. Keep node and illustration IDs stable through corrections, additions, focus and holds. Motion is explanatory, not a measurement, completion status or evidence of a deployed change.
+CATALOG:
+- Customer experience or a person's sequence of actions => type=journey, illustration.kind=journey. Use one node per useful stage with short labels, recognizable icons and spoken friction in detail/state=blocked/tone=caution. An illustrative person travels through the stages. Edges express only the actual stated sequence. Do not invent a purchase, success, or support step.
+- Explicit cause and effect => type=causal, kind=cause. Use concept nodes and the stated causal directed edges; effects visibly propagate through that chain. Preserve uncertainty and negative feedback. Correlation alone does not establish a cause. This animation is not a request-flow simulation; behaviors=[] unless actual requests are also described.
+- Before/after or transformation of the same thing => type=transformation, kind=transform. Use two groups, Before and After, with the stated states represented by separate stable node IDs. Connect corresponding states only when they describe the same thing changing; the shape transitions between them. Preserve proposed states if the change is hypothetical. Do not invent an improved result or metrics.
+- Algorithms and code execution => type=algorithm, kind=algorithm, normally one hero code node hosting the trace. variant=array, stack, or pointers. Each step has label, values (strings), active_indices (zero-based integers), pointer (one zero-based index or null). Begin with the actual supplied input. Derive a short correct trace from the stated operation or a well-defined named algorithm, at most 12 steps and 12 values per step. For bubble sort [3,1,2], show the original [3,1,2], a swap to [1,3,2], then [1,2,3]; do not claim to have executed code. For a recursion stack, values name the active calls and show pushes/pops consistent with the stated function. Without a concrete input or well-defined operation, leave steps=[] and explain the supported pattern; do not fabricate an input. This is an illustrative trace, not a code runner.
+- Comparable spoken quantities => type=chart, kind=chart, variant=bars. Each chart node MUST be a metric with the exact spoken value and the SAME unit, e.g. 80 ms and 120 ms. node_ids is the chart's category/order sequence. Use variant=line only for an explicitly ordered numeric series or requested trend; preserve the stated order. Never invent data, interpolate additional observations, turn animation into statistics, mix incompatible units, or change percentages to fractions. If comparable numbers are missing, keep ordinary useful components; do not invent a chart. Numeric corrections update the existing node's value.
+- A roadmap or chronological stages => type=timeline, kind=timeline. Use milestone nodes, actual stated dates/phases in detail, and the spoken order in node_ids. A cursor highlights the narrated milestone. Future milestones are not completed work; do not add completion percentages.
+- Branching concepts => type=mindmap, kind=concept. Put the central concept first, hero emphasis. Branches become recognizable concept circles; keep meaningful clusters and spoken relationships. Related thoughts grow into the same map.
+- Narrowing choices or an explicitly described funnel => type=funnel, kind=funnel. Order nodes from broad possibilities to the stated narrowed outcome. Use only spoken counts in metric values; illustrative widths without counts are not conversion rates. Do not invent a final decision if it remains open.
+- A balance of trade-offs => type=balance, kind=balance. Use two named groups for the stated concerns, assign the corresponding nodes, and place them on a qualitative balance. It does not assert equal measured weights, a score or a winner. Never add numeric weights or a preferred side unless spoken.
+Use variant=default outside charts and algorithms. A tentative illustration has state=proposed and stays still. Paused is explicitly stopped. Check that each special scene has its matching illustration kind and all required fields. For a decorator wrapping a handler, keep the existing wrap behavior; it does not require an algorithm trace or made-up input. Every number and relationship must remain grounded in the conversation. Keep the smallest useful update and ignore filler with hold.`;
+
 function json(value, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extraHeaders } });
 }
@@ -135,10 +151,11 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
     if (key.length > 512) return json({ error: 'Invalid API credential.' }, 400);
     const model = env.OPENAI_API_KEY ? env.OPENAI_MODEL || 'gpt-4.1-mini' : String(body.model || activeConnection?.model || 'gpt-4.1-mini');
     if (!/^[a-zA-Z0-9._:-]{1,100}$/.test(model)) return json({ error: 'Invalid model name.' }, 400);
-    const behavioral = !connectionCheck && body.visualProtocol === 3;
+    const explanatory = !connectionCheck && body.visualProtocol === 4;
+    const behavioral = !connectionCheck && (body.visualProtocol === 3 || explanatory);
     const rich = !connectionCheck && (body.visualProtocol === 2 || behavioral);
     let previous;
-    try { previous = behavioral && Array.isArray(body.previous?.behaviors) ? validateBehaviorScene(body.previous) : rich && Array.isArray(body.previous?.groups) ? validateRichScene(body.previous) : validateScene(body.previous); } catch { previous = { title: '', type: 'flow', nodes: [], edges: [] }; }
+    try { previous = explanatory && Array.isArray(body.previous?.illustrations) ? validateExplanationScene(body.previous) : behavioral && Array.isArray(body.previous?.behaviors) ? validateBehaviorScene(body.previous) : rich && Array.isArray(body.previous?.groups) ? validateRichScene(body.previous) : validateScene(body.previous); } catch { previous = { title: '', type: 'flow', nodes: [], edges: [] }; }
     if (rich && !previous.nodes.length) previous.title = '';
     const layout = (rich ? ['auto', ...richLayouts] : ['auto', 'flow', 'architecture', 'mindmap', 'cards']).includes(body.layout) ? body.layout : 'auto';
     const semantic = !connectionCheck && (body.visualProtocol === 1 || rich);
@@ -154,10 +171,10 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
       upstream = await fetcher('https://api.openai.com/v1/responses', {
         method: 'POST', signal: AbortSignal.any([request.signal, AbortSignal.timeout(35000)]),
         headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: JSON.stringify(connectionCheck ? { model, store: false, max_output_tokens: 32, input: 'Reply with the single word ready.' } : { model, stream: true, store: false, ...(behavioral && /^gpt-4\.1(?:-|$)/.test(model) ? { temperature: 0.2 } : {}), max_output_tokens: rich ? 4200 : semantic ? 3000 : 2400,
-          instructions: behavioral ? richGenerationInstructions + behaviorInstructions : rich ? richGenerationInstructions : semantic ? instructions + semanticInstructions : instructions,
+        body: JSON.stringify(connectionCheck ? { model, store: false, max_output_tokens: 32, input: 'Reply with the single word ready.' } : { model, stream: true, store: false, ...(behavioral && /^gpt-4\.1(?:-|$)/.test(model) ? { temperature: 0.2 } : {}), max_output_tokens: explanatory ? 6000 : rich ? 4200 : semantic ? 3000 : 2400,
+          instructions: explanatory ? richGenerationInstructions + behaviorInstructions + explanationInstructions : behavioral ? richGenerationInstructions + behaviorInstructions : rich ? richGenerationInstructions : semantic ? instructions + semanticInstructions : instructions,
           input: [{ role: 'user', content: JSON.stringify(visualInput) }],
-          text: { format: { type: 'json_schema', name: semantic ? 'live_visual_decision' : 'live_visual_scene', strict: true, schema: behavioral ? behaviorDecisionSchema : rich ? richDecisionSchema : semantic ? visualDecisionSchema : sceneSchema } }
+          text: { format: { type: 'json_schema', name: semantic ? 'live_visual_decision' : 'live_visual_scene', strict: true, schema: explanatory ? explanationDecisionSchema : behavioral ? behaviorDecisionSchema : rich ? richDecisionSchema : semantic ? visualDecisionSchema : sceneSchema } }
         })
       });
     } catch (error) { return json({ error: error.name === 'TimeoutError' ? 'The model timed out. Try again.' : 'Could not reach the model. Check the connection and try again.' }, 502); }

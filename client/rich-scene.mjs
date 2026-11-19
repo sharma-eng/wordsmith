@@ -1,6 +1,7 @@
 import { sceneSchema, validateScene, sceneText, completeObjects, positionScene } from './scene.mjs';
 
-export const richLayouts = ['flow', 'architecture', 'mindmap', 'cards', 'timeline', 'comparison', 'layers'];
+export const classicRichLayouts = ['flow', 'architecture', 'mindmap', 'cards', 'timeline', 'comparison', 'layers'];
+export const richLayouts = [...classicRichLayouts, 'journey', 'causal', 'transformation', 'algorithm', 'chart', 'funnel', 'balance'];
 export const richKinds = ['process', 'actor', 'database', 'queue', 'decision', 'note', 'code', 'metric', 'quote', 'milestone'];
 export const richIcons = ['none', 'person', 'app', 'server', 'database', 'queue', 'cloud', 'shield', 'code', 'idea', 'clock', 'target', 'chart'];
 export const richTones = ['neutral', 'accent', 'positive', 'caution'];
@@ -8,7 +9,7 @@ export const richStates = ['normal', 'proposed', 'blocked', 'open'];
 export const richSceneSchema = {
   ...sceneSchema,
   properties: {
-    title: { type: 'string' }, type: { type: 'string', enum: richLayouts },
+    title: { type: 'string' }, type: { type: 'string', enum: classicRichLayouts },
     groups: { type: 'array', items: { type: 'object', additionalProperties: false,
       properties: { id: { type: 'string' }, label: { type: 'string' } }, required: ['id', 'label'] } },
     nodes: { type: 'array', items: {

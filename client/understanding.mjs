@@ -1,6 +1,7 @@
 import { sceneSchema, validateScene, partialScene } from './scene.mjs';
 import { richSceneSchema, validateRichScene, partialRichScene } from './rich-scene.mjs';
 import { behaviorSceneSchema, validateBehaviorScene, partialBehaviorScene } from './behaviors.mjs';
+import { explanationSceneSchema, validateExplanationScene, partialExplanationScene } from './explanations.mjs';
 
 // A quiet canvas is a valid model response. References can direct attention
 // without producing a replacement diagram or a new undo entry.
@@ -14,6 +15,7 @@ export const visualDecisionSchema = {
 };
 export const richDecisionSchema = { ...visualDecisionSchema, properties: { ...visualDecisionSchema.properties, scene: { anyOf: [richSceneSchema, { type: 'null' }] } } };
 export const behaviorDecisionSchema = { ...visualDecisionSchema, properties: { ...visualDecisionSchema.properties, scene: { anyOf: [behaviorSceneSchema, { type: 'null' }] } } };
+export const explanationDecisionSchema = { ...visualDecisionSchema, properties: { ...visualDecisionSchema.properties, scene: { anyOf: [explanationSceneSchema, { type: 'null' }] } } };
 
 export function speechChange(previous, current) {
   if (previous === current) return null;
@@ -37,7 +39,7 @@ export function sameScene(a, b) {
   if (!a || !b) return false;
   const signature = value => JSON.stringify({
     title: semanticText(value.title), type: value.type, anchor: value.type === 'mindmap' ? value.nodes[0]?.id : null,
-    groups: value.groups, behaviors: value.behaviors, sequence: value.type === 'timeline' ? value.nodes.map(n => n.id) : null,
+    groups: value.groups, behaviors: value.behaviors, illustrations: value.illustrations, sequence: !value.illustrations?.length && ['timeline', 'journey', 'chart', 'funnel', 'algorithm'].includes(value.type) ? value.nodes.map(n => n.id) : null,
     nodes: value.nodes.map(n => [n.id, semanticText(n.label), n.kind, semanticText(n.detail), n.group, n.icon, n.tone, n.state, n.value, n.emphasis]).sort((x, y) => x[0].localeCompare(y[0])),
     edges: value.edges.map(e => [e.from, e.to, semanticText(e.label)]).sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)))
   });
@@ -49,7 +51,7 @@ export function readVisualDecision(value, previous) {
   const action = value?.action || 'update';
   if (!['update', 'focus', 'hold'].includes(action)) throw Error('The model returned an invalid visual update.');
   const supplied = value?.action ? value.scene : value;
-  let next = action === 'update' ? (Array.isArray(supplied?.behaviors) ? validateBehaviorScene(supplied) : Array.isArray(supplied?.groups) ? validateRichScene(supplied) : validateScene(supplied)) : previous;
+  let next = action === 'update' ? (Array.isArray(supplied?.illustrations) ? validateExplanationScene(supplied) : Array.isArray(supplied?.behaviors) ? validateBehaviorScene(supplied) : Array.isArray(supplied?.groups) ? validateRichScene(supplied) : validateScene(supplied)) : previous;
   const remap = new Map(), occupied = new Set();
   // Preserve a component even if a model changes only its ID. Never guess
   // between two equally named concepts or overwrite another component's ID.
@@ -63,7 +65,10 @@ export function readVisualDecision(value, previous) {
     occupied.add(id); remap.set(node.id, id); return { ...node, id };
   }), edges: next.edges.map(edge => ({ ...edge })) };
   next.edges = next.edges.map(edge => ({ ...edge, from: remap.get(edge.from), to: remap.get(edge.to) }));
-  if (next.behaviors) next = validateBehaviorScene({ ...next, behaviors: next.behaviors.map(b => ({ ...b, sources: b.sources.map(id => remap.get(id) || id), targets: b.targets.map(id => remap.get(id) || id), via: remap.get(b.via) || b.via })) });
+  if (next.behaviors) {
+    const remapped = { ...next, behaviors: next.behaviors.map(b => ({ ...b, sources: b.sources.map(id => remap.get(id) || id), targets: b.targets.map(id => remap.get(id) || id), via: remap.get(b.via) || b.via })) };
+    next = next.illustrations ? validateExplanationScene({ ...remapped, illustrations: next.illustrations.map(i => ({ ...i, node_ids: i.node_ids.map(id => remap.get(id) || id) })) }) : validateBehaviorScene(remapped);
+  }
   const ids = new Set(next.nodes.map(n => n.id));
   const focusIds = [...new Set((Array.isArray(value?.focus_ids) ? value.focus_ids : []).map(id => remap.get(id) || id).filter(id => ids.has(id)))].slice(0, 3);
   if (action === 'hold') return { action: 'hold' };
@@ -76,7 +81,7 @@ export function partialVisualDecision(text, previous, protocol = 2) {
   if (action && action !== 'update') return null;
   // An envelope must announce update before it may paint anything.
   if (!action && !/^\s*\{\s*"title"\s*:/.test(text)) return null;
-  const next = /"groups"\s*:\s*\[/.test(text) ? (protocol === 3 ? partialBehaviorScene(text, previous) : partialRichScene(text, previous)) : partialScene(text, previous);
+  const next = /"groups"\s*:\s*\[/.test(text) ? (protocol >= 4 ? partialExplanationScene(text, previous) : protocol === 3 ? partialBehaviorScene(text, previous) : partialRichScene(text, previous)) : partialScene(text, previous);
   if (!next || sameScene(next, previous)) return null;
   return { action: 'update', scene: next, focusIds: [] };
 }

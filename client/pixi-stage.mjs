@@ -1,4 +1,6 @@
 import { BehaviorWorld, behaviorPath } from './behaviors.mjs';
+import { ExplanationWorld, chartDomain } from './explanations.mjs';
+import { renderExplanationNode } from './explanation-components.mjs';
 
 const pixiStyleKeys = ['fill', 'stroke', 'stroke-width', 'fill-opacity', 'stroke-opacity', 'font-family', 'font-size', 'font-weight', 'letter-spacing', 'text-anchor', 'stroke-linecap', 'stroke-linejoin'];
 const pixiNumber = (element, name, fallback = 0) => Number(element.getAttribute(name) ?? fallback);
@@ -9,7 +11,7 @@ export class PixiStage {
   constructor(svg, host, geometry) {
     this.svg = svg; this.host = host; this.geometry = geometry; this.P = window.PIXI;
     this.nodes = new Map(); this.edges = new Map(); this.regions = new Map(); this.marks = new Map(); this.tokens = new Map(); this.wrapLabels = new Map();
-    this.world = new BehaviorWorld(); this.ready = false; this.dirty = true; this.age = 0;
+    this.world = new BehaviorWorld(); this.explanationWorld = new ExplanationWorld(); this.motionPaused = false; this.ready = false; this.dirty = true; this.age = 0;
     this.preference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     this.preference?.addEventListener?.('change', () => this.invalidate());
     if (this.P && host?.insertBefore) this.initializing = this.initialize();
@@ -105,12 +107,14 @@ export class PixiStage {
       object = new P.Container();
       for (const child of element.children) { const converted = this.convert(child, style); if (converted) object.addChild(converted); }
     } else return null;
+    if (element.hasAttribute('data-measured-value')) object.label = 'measured-bar';
     object.alpha *= pixiNumber(element, 'opacity', 1); this.transform(element, object);
     return object;
   }
   rebuild(container, element) { this.clearChildren(container); if (!element) return; const content = this.convert(element); if (content) container.addChild(content); }
   sync() {
     this.world.reconcile(this.geometry.scene || { nodes: [], edges: [], behaviors: [] });
+    this.explanationWorld.reconcile(this.geometry.scene || { illustrations: [] });
     if (!this.ready) return;
     try {
       this.resize();
@@ -124,12 +128,14 @@ export class PixiStage {
           container.addChild(halo, content, pool); this.nodeLayer.addChild(container);
           record = { container, halo, content, pool, signature: '', born: now }; this.nodes.set(id, record);
         }
-        if (record.signature !== model.signature) { this.rebuild(record.content, model.content); record.signature = model.signature; }
+        if (record.signature !== model.signature) { this.rebuild(record.content, model.content); record.signature = model.signature; record.frameKey = ''; }
         record.container.position.set(model.point.x, model.point.y);
         record.halo.clear();
-        if (geometry.focusIds.includes(id)) {
+        if (geometry.focusIds.includes(id) && !model.suppressHalo) {
           const size = model.size || { width: 210, height: 110 };
-          record.halo.roundRect(-size.width / 2 - 11, -size.height / 2 - 11, size.width + 22, size.height + 22, 16).fill({ color: '#cb4b31', alpha: .045 }).stroke({ color: '#cb4b31', alpha: .28, width: .9 });
+          if (model.halo.localName === 'circle') record.halo.circle(0, -25, Number(model.halo.getAttribute('r')));
+          else record.halo.roundRect(-size.width / 2 - 11, -size.height / 2 - 11, size.width + 22, size.height + 22, 16);
+          record.halo.fill({ color: '#cb4b31', alpha: .045 }).stroke({ color: '#cb4b31', alpha: .28, width: .9 });
         }
       }
       this.syncDecorations(); this.syncEdges();
@@ -155,6 +161,80 @@ export class PixiStage {
     if (markSignature !== this.markSignature) { this.rebuild(this.markLayer, this.geometry.markLayer); this.markSignature = markSignature; }
     const headingSignature = this.geometry.heading?.innerHTML || '';
     if (headingSignature !== this.headingSignature) { this.rebuild(this.headingLayer, this.geometry.heading); this.headingSignature = headingSignature; }
+    const explanationSignature = this.geometry.explanationLayer?.innerHTML || '';
+    if (explanationSignature !== this.explanationSignature) {
+      if (!this.explanationLayer) { this.explanationLayer = new P.Container(); this.root.addChildAt(this.explanationLayer, 1); }
+      this.rebuild(this.explanationLayer, this.geometry.explanationLayer); this.explanationSignature = explanationSignature;
+    }
+  }
+  setMotionPaused(paused) { this.motionPaused = paused; this.explanationWorld.paused = paused; this.invalidate(); }
+  nextExplanationStep() { this.explanationWorld.next(); this.motionPaused = true; this.applyExplanationFrames(); this.invalidate(); }
+  replayExplanation() { this.explanationWorld.replay(); this.motionPaused = false; this.applyExplanationFrames(); this.invalidate(); }
+  applyExplanationFrames() {
+    const scene = this.geometry.scene; if (!scene) return;
+    for (const item of scene.illustrations || []) if (item.kind === 'algorithm') {
+      const model = this.geometry.nodes.get(item.node_ids[0]); if (!model) continue;
+      const index = this.explanationWorld.frame(item), key = JSON.stringify([item, index, this.geometry.compact]), native = this.nodes.get(item.node_ids[0]);
+      if (native?.frameKey === key && model.content.getAttribute('data-frame') === String(index)) continue;
+      const content = renderExplanationNode(model.node, scene, this.geometry.compact, index); if (!content) continue;
+      model.content.replaceChildren(...Array.from(content.children)); model.content.setAttribute('data-frame', index);
+      if (native) { this.rebuild(native.content, model.content); native.frameKey = key; }
+    }
+  }
+  drawExplanationEffects(g, reduced) {
+    const scene = this.geometry.scene; if (!scene) return;
+    let currentFrame = 0;
+    for (const item of scene.illustrations || []) {
+      const record = this.explanationWorld.records.get(item.id), elapsed = record?.elapsed || 0;
+      const models = item.node_ids.map(id => this.geometry.nodes.get(id)).filter(Boolean), points = models.map(m => m.point); if (!points.length) continue;
+      const moving = item.state === 'running' && !reduced;
+      if (item.kind === 'algorithm') currentFrame = this.explanationWorld.frame(item);
+      if (item.kind === 'journey') {
+        const amount = moving ? elapsed / 2.6 % Math.max(1, points.length) : 0, index = Math.min(points.length - 1, Math.floor(amount)), next = Math.min(points.length - 1, index + 1), blend = amount - index;
+        const a = points[index], b = points[next], x = a.x + (b.x - a.x) * blend, y = a.y + (b.y - a.y) * blend - 109;
+        g.circle(x, y, 17).fill('#f7f5f0').stroke({ color: '#628276', width: 1.3 });
+        g.circle(x, y - 4, 4).fill('#628276'); g.moveTo(x - 7, y + 9).quadraticCurveTo(x - 7, y + 1, x, y + 1).quadraticCurveTo(x + 7, y + 1, x + 7, y + 9).stroke({ color: '#628276', width: 2 });
+      }
+      if (item.kind === 'cause') {
+        const edges = scene.edges.filter(e => item.node_ids.includes(e.from) && item.node_ids.includes(e.to));
+        if (edges.length) {
+          const phase = moving ? elapsed / 2 % edges.length : 0, edge = edges[Math.floor(phase)], progress = phase % 1;
+          const p = this.routePoint([edge.from, edge.to], progress), target = this.geometry.nodes.get(edge.to)?.point;
+          g.circle(p.x, p.y, 5).fill('#cb7952');
+          if (target) g.circle(target.x, target.y - 25, 69 + progress * 22).stroke({ color: '#c17b57', width: 1.8, alpha: moving ? .55 * (1 - progress) : .35 });
+        }
+      }
+      if (item.kind === 'concept') {
+        const node = models.find(m => this.geometry.focusIds.includes(m.node.id)) || models[0], p = node.point, radius = node.node.emphasis === 'hero' ? 86 : 67;
+        g.circle(p.x, p.y - 25, radius + (moving ? 3 * Math.sin(elapsed * 1.4) : 0)).stroke({ color: '#8baf99', width: 1, alpha: .45 });
+      }
+      if (item.kind === 'timeline') {
+        const id = this.geometry.focusIds.find(id => item.node_ids.includes(id)) || item.node_ids[0], mark = this.geometry.marks.get('stop-' + id)?.point;
+        if (mark) g.circle(mark.x, mark.y, 12 + (moving ? Math.sin(elapsed * 1.6) * 3 : 0)).stroke({ color: '#cb7952', width: 1.8, alpha: .55 });
+      }
+      if (item.kind === 'funnel' && points.length > 1) {
+        const phase = moving ? elapsed / 2.2 % (points.length - 1) : 0, index = Math.floor(phase), a = points[index], b = points[index + 1], t = phase % 1;
+        g.circle(a.x, a.y + 76 + Math.max(0, b.y - a.y - 152) * t, 4).fill('#71987d');
+      }
+      if (item.kind === 'transform') {
+        const edge = scene.edges.find(e => scene.nodes.find(n => n.id === e.from)?.group === scene.groups[0]?.id && scene.nodes.find(n => n.id === e.to)?.group === scene.groups[1]?.id);
+        if (edge) {
+          const a = this.geometry.nodes.get(edge.from)?.point, b = this.geometry.nodes.get(edge.to)?.point, t = reduced ? 1 : Math.min(1, elapsed / 2.6), eased = t * t * (3 - 2 * t);
+          if (a && b) g.roundRect(a.x + (b.x - a.x) * eased - 137, a.y + (b.y - a.y) * eased - 63, 274, 126, 8).stroke({ color: '#709c83', width: 2, alpha: .75 });
+        }
+      }
+      if (item.kind === 'chart') {
+        const domain = chartDomain(scene, item); if (!domain) continue;
+        const progress = reduced ? 1 : Math.min(1, elapsed / .8), eased = 1 - (1 - progress) ** 3;
+        for (const model of models) {
+          const native = this.nodes.get(model.node.id), graphics = native?.content.children[0]?.children.find(c => c.label === 'measured-bar'); if (!graphics) continue;
+          const zero = (0 - domain.min) / domain.span;
+          if (this.geometry.compact) { const x = -145 + zero * 290; graphics.pivot.x = x; graphics.x = x; graphics.scale.x = eased; }
+          else { const y = 90 - zero * 220; graphics.pivot.y = y; graphics.y = y; graphics.scale.y = eased; }
+        }
+      }
+    }
+    this.surface.dataset.illustrations = String(scene.illustrations?.length || 0); this.surface.dataset.frame = String(currentFrame);
   }
   syncEdges() {
     const P = this.P;
@@ -284,8 +364,9 @@ export class PixiStage {
   update(seconds) {
     if (!this.ready) return;
     try {
-      const reduced = this.preference?.matches, now = performance.now();
-      if (!reduced) this.world.step(seconds);
+      const reduced = this.preference?.matches || this.motionPaused, now = performance.now();
+      if (!reduced) { this.world.step(seconds); this.explanationWorld.step(seconds); }
+      this.applyExplanationFrames();
       const box = this.svg.viewBox.baseVal, width = this.app.screen.width, height = this.app.screen.height;
       const scale = Math.min(width / Math.max(1, box.width), height / Math.max(1, box.height));
       this.root.scale.set(scale); this.root.position.set((width - box.width * scale) / 2 - box.x * scale, (height - box.height * scale) / 2 - box.y * scale);
@@ -306,13 +387,13 @@ export class PixiStage {
         }
         if (progress < 1) entering = true;
       }
-      const plan = this.effectsPlan(); this.drawEffects(plan);
+      const plan = this.effectsPlan(); this.drawEffects(plan); this.drawExplanationEffects(this.effectGraphics, reduced);
       this.surface.dataset.flows = String(this.world.flows.size); this.surface.dataset.waiting = String(this.world.snapshot().reduce((n, f) => n + f.waiting, 0));
       this.surface.dataset.particles = String(this.tokens.size); this.surface.dataset.workers = String(plan.pools.reduce((n, p) => n + p.rows.length, 0));
       this.surface.dataset.wraps = String(plan.wraps.length);
       this.app.renderer.render({ container: this.app.stage });
       this.dirty = false;
-      if ((reduced || !this.world.moving) && !entering) this.app.ticker.stop();
+      if ((reduced || (!this.world.moving && !this.explanationWorld.moving)) && !entering) this.app.ticker.stop();
     } catch (error) { this.fallback(error); }
   }
   exportOverlay(svg) {

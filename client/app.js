@@ -6,6 +6,8 @@ import { CanvasCamera } from './camera.mjs';
 import { PixiStage } from './pixi-stage.mjs';
 import { validateBehaviorScene } from './behaviors.mjs';
 import { pressureStory } from './behavior-demo.mjs';
+import { explanationExamples } from './explanation-examples.mjs';
+import { validateExplanationScene } from './explanations.mjs';
 import { LiveEngine, consumeResponses } from './live-engine.mjs';
 
 const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
@@ -67,6 +69,10 @@ examples.push({ label: 'Two approaches, one decision', text: 'We are comparing s
 }) });
 
 examples.push(pressureStory);
+examples.push(...explanationExamples);
+for (const [type, label] of Object.entries({ journey: 'Journey', causal: 'Cause and effect', transformation: 'Before and after', algorithm: 'Algorithm', chart: 'Chart', funnel: 'Funnel', balance: 'Balance' })) {
+  const button = document.createElement('button'); button.dataset.type = type; button.textContent = label; $('tabs').append(button);
+}
 
 function svgEl(tag, attrs = {}, text) {
   const element = document.createElementNS(NS, tag);
@@ -111,7 +117,11 @@ function render(next, { remember = false, focusIds = [], partial = false } = {})
   if (remember && !sameScene(next, committed)) { history.push(committed); history = history.slice(-30); committed = next; }
   const unchanged = sameScene(next, scene);
   scene = next;
-  $('motion-caption').hidden = !next.behaviors?.length;
+  const illustrated = !!next.illustrations?.length, algorithm = next.illustrations?.some(i => i.kind === 'algorithm' && i.steps.length);
+  $('motion-caption').hidden = !next.behaviors?.length && !illustrated;
+  $('motion-caption').textContent = next.illustrations?.some(i => i.kind === 'chart') ? 'Values as stated' : next.type === 'balance' ? 'Qualitative trade-off' : next.type === 'funnel' ? 'Illustrative shapes · not to scale' : algorithm ? 'Illustrative trace' : 'Illustrative motion';
+  $('illustration-controls').hidden = !illustrated && !next.behaviors?.length;
+  $('next-frame').hidden = !algorithm; $('replay-motion').hidden = !algorithm;
   document.body.dataset.rich = String(Array.isArray(next.groups));
   document.body.classList.toggle('has-scene', next.nodes.length > 0);
   $('empty-state').hidden = next.nodes.length > 0;
@@ -166,13 +176,13 @@ async function generateScene(transcript, signal, onPartial) {
   }
   const response = await fetch('/api/scene', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
     transcript, previous: prior, layout: requestedLayout, sessionKey, model,
-    visualProtocol: 3, changeStart: change?.start ?? transcript.length, changeType: layoutChanged ? 'presentation' : change.type
+    visualProtocol: 4, changeStart: change?.start ?? transcript.length, changeType: layoutChanged ? 'presentation' : change.type
   }) });
   if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.error || 'Could not connect to the model. Try again.'); }
   let previousSignature = '';
   const output = await consumeResponses(response.body, text => {
     try {
-      const next = partialVisualDecision(text, prior, 3);
+      const next = partialVisualDecision(text, prior, 4);
       const signature = next && JSON.stringify(next);
       if (signature && signature !== previousSignature) { previousSignature = signature; onPartial(next); }
     } catch { /* Wait for the next complete, valid component. */ }
@@ -216,7 +226,7 @@ function showExample(example, animate = false) {
   $('render-status').textContent = 'SAMPLE DIAGRAM · NOT LIVE AI'; $('latency').textContent = 'Sample component library';
   $('model-notice').hidden = false; $('model-message').textContent = serverReady || sessionKey ? 'Prepared example. Start speaking to make it your own.' : 'Prepared example. Connect a model to explore your own idea.';
   $('retry').hidden = true;
-  if (!animate) { render(Array.isArray(example.scene.groups) ? validateRichScene(example.scene) : validateScene(example.scene), { remember: true, focusIds: [example.scene.nodes.find(node => node.emphasis === 'hero')?.id || example.scene.nodes[0]?.id].filter(Boolean) }); return; }
+  if (!animate) { render(Array.isArray(example.scene.illustrations) ? validateExplanationScene(example.scene) : Array.isArray(example.scene.groups) ? validateRichScene(example.scene) : validateScene(example.scene), { remember: true, focusIds: [example.scene.nodes.find(node => node.emphasis === 'hero')?.id || example.scene.nodes[0]?.id].filter(Boolean) }); return; }
   let count = 1;
   function tick() {
     const nodes = example.scene.nodes.slice(0, count), ids = new Set(nodes.map(n => n.id));
@@ -410,7 +420,7 @@ $('export').onclick = () => {
 };
 examples.forEach((example, index) => {
   const button = document.createElement('button');
-  const number = document.createElement('span'); number.className = 'example-index'; number.textContent = '0' + (index + 1);
+  const number = document.createElement('span'); number.className = 'example-index'; number.textContent = String(index + 1).padStart(2, '0');
   const label = document.createElement('span'); label.textContent = example.label;
   const arrow = svgEl('svg', { class: 'example-arrow arrow-icon', 'aria-hidden': 'true' }); arrow.append(svgEl('use', { href: '#i-arrow' }));
   button.append(number, label, arrow); button.onclick = () => showExample(example); $('examples').append(button);
@@ -433,6 +443,9 @@ function showPressureStory() {
 }
 $('story-next').onclick = () => { if (storyIndex < pressureStory.stages.length - 1) storyStage(storyIndex + 1); };
 $('demo').onclick = () => { if (demoTimer || storyTimer) stopDemo(); else showPressureStory(); };
+$('pause-motion').onclick = () => { pixiStage.setMotionPaused(!pixiStage.motionPaused); $('pause-motion').textContent = pixiStage.motionPaused ? 'Play motion' : 'Pause motion'; $('pause-motion').setAttribute('aria-pressed', String(pixiStage.motionPaused)); };
+$('next-frame').onclick = () => { pixiStage.nextExplanationStep(); $('pause-motion').textContent = 'Play motion'; $('pause-motion').setAttribute('aria-pressed', 'true'); };
+$('replay-motion').onclick = () => { pixiStage.replayExplanation(); $('pause-motion').textContent = 'Pause motion'; $('pause-motion').setAttribute('aria-pressed', 'false'); };
 
 function setMic() {
   document.body.classList.toggle('is-listening', listening);
