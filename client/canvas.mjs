@@ -121,6 +121,7 @@ export class CanvasRenderer {
     this.animations.clear(); this.nodes.clear(); this.edges.clear(); this.regions.clear(); this.marks.clear(); this.focusIds = [];
     this.svg.replaceChildren(); this.scene = null;
     this.size = { width: 1100, height: 660 }; this.onSize(this.size);
+    this.onDraw?.();
   }
   initialize(title) {
     this.title = canvasElement('title', {}, title);
@@ -320,6 +321,7 @@ export class CanvasRenderer {
       record.label.setAttribute('transform', `translate(${geometry.x} ${geometry.y})`);
     }
     this.onSize(this.size);
+    this.onDraw?.();
   }
   finish() {
     this.cancelFrame();
@@ -341,5 +343,6 @@ export class CanvasRenderer {
     for (const record of this.edges.values()) record.group.setAttribute('data-focused', String(next.includes(record.edge.from) && next.includes(record.edge.to)));
     for (const record of this.marks.values()) if (record.kind === 'stop') record.shape.setAttribute('fill', next.includes(record.nodeId) ? '#cb4b31' : '#f7f5f0');
     for (const [id, record] of this.regions) record.rect.setAttribute('fill-opacity', this.scene?.nodes.some(node => node.group === id && next.includes(node.id)) ? .9 : .55);
+    this.onDraw?.();
   }
 }

@@ -3,15 +3,18 @@ import { speechChange, onlyVocalFillers, readVisualDecision, partialVisualDecisi
 import { CanvasRenderer } from './canvas.mjs';
 import { upgradeScene, validateRichScene } from './rich-scene.mjs';
 import { CanvasCamera } from './camera.mjs';
+import { PixiStage } from './pixi-stage.mjs';
+import { validateBehaviorScene } from './behaviors.mjs';
+import { pressureStory } from './behavior-demo.mjs';
 import { LiveEngine, consumeResponses } from './live-engine.mjs';
 
 const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
 const empty = () => ({ title: 'Untitled thought', type: 'flow', nodes: [], edges: [] });
 let scene = empty(), committed = empty(), layout = 'auto', history = [], sessionKey = '', serverReady = false, connectionSource = 'none', model = 'gpt-4.1-mini';
-let demoTimer = null, listening = false, muted = false, acceptingSpeech = false, recognition, speechBase = '', speechActive = false, restarting = null, restartOnEnd = false;
+let demoTimer = null, storyTimer = null, storyIndex = 0, listening = false, muted = false, acceptingSpeech = false, recognition, speechBase = '', speechActive = false, restarting = null, restartOnEnd = false;
 let modelError = false, connectionBusy = false, connectionAttempt = 0, connectionController = null, connectionFocus = null;
 let sampleMode = false, generationStart = 0, firstComponent = false, fitted = { width: 1100, height: 660 }, zoom = 1;
-let panX = 0, panY = 0, drag = null, interpretedTranscript = '', interpretedLayout = 'auto', cameraFollowing = true, manualFrame = null;
+let panX = 0, panY = 0, drag = null, interpretedTranscript = '', interpretedLayout = 'auto', cameraFollowing = true, manualFrame = null, pixiStage = null;
 
 const examples = [
   { label: 'System architecture', text: 'We have a frontend that calls an API. The API writes to Postgres and publishes events to a queue. A worker consumes the queue and sends emails.', scene: { title: 'An event-driven application', type: 'architecture', nodes: [
@@ -63,13 +66,15 @@ examples.push({ label: 'Two approaches, one decision', text: 'We are comparing s
   ], edges: []
 }) });
 
+examples.push(pressureStory);
+
 function svgEl(tag, attrs = {}, text) {
   const element = document.createElementNS(NS, tag);
   for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, String(value));
   if (text !== undefined) element.textContent = text;
   return element;
 }
-const camera = new CanvasCamera($('visual'));
+const camera = new CanvasCamera($('visual'), () => pixiStage?.invalidate());
 function view() {
   $('follow').setAttribute('aria-pressed', String(cameraFollowing));
   $('zoom-level').textContent = Math.round(zoom * 100) + '%';
@@ -100,10 +105,13 @@ function stopFollowing() {
 }
 
 const canvas = new CanvasRenderer($('visual'), size => { fitted = size; view(); });
+pixiStage = new PixiStage($('visual'), $('canvas'), canvas);
+canvas.onDraw = () => pixiStage.sync();
 function render(next, { remember = false, focusIds = [], partial = false } = {}) {
   if (remember && !sameScene(next, committed)) { history.push(committed); history = history.slice(-30); committed = next; }
   const unchanged = sameScene(next, scene);
   scene = next;
+  $('motion-caption').hidden = !next.behaviors?.length;
   document.body.dataset.rich = String(Array.isArray(next.groups));
   document.body.classList.toggle('has-scene', next.nodes.length > 0);
   $('empty-state').hidden = next.nodes.length > 0;
@@ -158,13 +166,13 @@ async function generateScene(transcript, signal, onPartial) {
   }
   const response = await fetch('/api/scene', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
     transcript, previous: prior, layout: requestedLayout, sessionKey, model,
-    visualProtocol: 2, changeStart: change?.start ?? transcript.length, changeType: layoutChanged ? 'presentation' : change.type
+    visualProtocol: 3, changeStart: change?.start ?? transcript.length, changeType: layoutChanged ? 'presentation' : change.type
   }) });
   if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.error || 'Could not connect to the model. Try again.'); }
   let previousSignature = '';
   const output = await consumeResponses(response.body, text => {
     try {
-      const next = partialVisualDecision(text, prior);
+      const next = partialVisualDecision(text, prior, 3);
       const signature = next && JSON.stringify(next);
       if (signature && signature !== previousSignature) { previousSignature = signature; onPartial(next); }
     } catch { /* Wait for the next complete, valid component. */ }
@@ -197,8 +205,9 @@ function resetCanvas() {
   $('model-message').textContent = 'No API key is saved for this app yet.';
   $('setup-model').textContent = serverReady || sessionKey ? 'Model settings' : 'Connect model';
 }
-function stopDemo() { clearInterval(demoTimer); demoTimer = null; $('demo').textContent = 'Watch a thought unfold'; }
+function stopDemo() { clearInterval(demoTimer); clearTimeout(storyTimer); demoTimer = storyTimer = null; $('story-controls').hidden = true; $('demo').textContent = 'Watch a system come to life'; }
 function showExample(example, animate = false) {
+  if (example.stages) { showPressureStory(); return; }
   cameraFollowing = window.innerWidth < 600; manualFrame = null;
   interpretedTranscript = ''; document.body.dataset.thinking = 'false';
   setExamplesOpen(false); panX = panY = 0;
@@ -395,6 +404,7 @@ $('export').onclick = () => {
   canvas.finish();
   const svg = $('visual').cloneNode(true); svg.setAttribute('xmlns', NS);
   svg.setAttribute('viewBox', `0 0 ${fitted.width} ${fitted.height}`); svg.setAttribute('width', fitted.width); svg.setAttribute('height', fitted.height);
+  if (scene.behaviors?.length) pixiStage.exportOverlay(svg);
   const data = new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }), url = URL.createObjectURL(data), anchor = document.createElement('a');
   anchor.href = url; anchor.download = 'spoken-canvas.svg'; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
@@ -405,7 +415,24 @@ examples.forEach((example, index) => {
   const arrow = svgEl('svg', { class: 'example-arrow arrow-icon', 'aria-hidden': 'true' }); arrow.append(svgEl('use', { href: '#i-arrow' }));
   button.append(number, label, arrow); button.onclick = () => showExample(example); $('examples').append(button);
 });
-$('demo').onclick = () => { if (demoTimer) stopDemo(); else showExample(examples[0], true); };
+function storyStage(index) {
+  clearTimeout(storyTimer); storyTimer = null; storyIndex = index;
+  const step = pressureStory.stages[index];
+  $('transcript').value = step.text; speechBase = step.text;
+  $('story-controls').hidden = false; $('story-chapter').textContent = String(index + 1).padStart(2, '0') + ' / ' + step.chapter;
+  $('story-next').textContent = step.next; $('story-next').hidden = !step.next;
+  render(step.scene, { remember: true, focusIds: [index === 0 ? 'api' : index === 1 ? 'queue' : 'workers'] });
+  if (index < pressureStory.stages.length - 1) storyTimer = setTimeout(() => storyStage(index + 1), 6500);
+}
+function showPressureStory() {
+  stopDemo(); pauseSpeech(); engine.reset(); sampleMode = true; interpretedTranscript = '';
+  setExamplesOpen(false); cameraFollowing = window.innerWidth < 600; manualFrame = null; zoom = 1; panX = panY = 0;
+  $('render-status').textContent = 'PREPARED ANIMATION · NOT LIVE AI'; $('latency').textContent = 'Illustrative motion';
+  $('model-notice').hidden = false; $('model-message').textContent = 'Prepared example. Speak your own changes to build a live scene.'; $('retry').hidden = true;
+  $('demo').textContent = 'Pause the story'; storyStage(0);
+}
+$('story-next').onclick = () => { if (storyIndex < pressureStory.stages.length - 1) storyStage(storyIndex + 1); };
+$('demo').onclick = () => { if (demoTimer || storyTimer) stopDemo(); else showPressureStory(); };
 
 function setMic() {
   document.body.classList.toggle('is-listening', listening);

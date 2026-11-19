@@ -15,6 +15,11 @@
 #visual .canvas-concept[data-rich=true][data-focused=true] .node-shell{stroke:#cb4b3199;stroke-width:1.4}
 #visual .canvas-regions rect{transition:fill-opacity .5s}
 body[data-rich=true] #visual{overflow:hidden}
+#paint{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#paint[data-empty=true]{display:none}
+body[data-renderer=pixi] #visual{opacity:0}
+.motion-caption{position:absolute;bottom:12px;left:20px;padding:4px 7px;background:#f7f5f0d9;border-radius:3px;font:8px var(--mono);color:var(--muted);pointer-events:none}
+.story-controls{display:flex;align-items:center;justify-content:center;gap:16px;margin-bottom:15px;font:9px var(--mono);color:var(--muted)}
 #follow{display:none!important}
 body[data-rich=true] #follow{display:inline-flex!important;font:9px var(--mono);padding:4px 0;color:var(--muted);min-width:38px}
 body[data-rich=true] #follow[aria-pressed=true]{color:var(--accent)}

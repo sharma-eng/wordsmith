@@ -1,8 +1,9 @@
 export class CanvasCamera {
-  constructor(svg) { this.svg = svg; this.current = { x: 0, y: 0, width: 1100, height: 660 }; this.target = this.current; this.frame = null; }
+  constructor(svg, onChange = () => {}) { this.svg = svg; this.onChange = onChange; this.current = { x: 0, y: 0, width: 1100, height: 660 }; this.target = this.current; this.frame = null; }
   draw() {
     const b = this.current;
     this.svg.setAttribute('viewBox', `${b.x} ${b.y} ${b.width} ${b.height}`);
+    this.onChange();
   }
   setBounds(bounds, animate = false) {
     this.target = bounds;

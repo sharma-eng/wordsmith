@@ -1,0 +1,331 @@
+import { BehaviorWorld, behaviorPath } from './behaviors.mjs';
+
+const pixiStyleKeys = ['fill', 'stroke', 'stroke-width', 'fill-opacity', 'stroke-opacity', 'font-family', 'font-size', 'font-weight', 'letter-spacing', 'text-anchor', 'stroke-linecap', 'stroke-linejoin'];
+const pixiNumber = (element, name, fallback = 0) => Number(element.getAttribute(name) ?? fallback);
+
+// The trusted component builders remain the source of vector geometry and SVG
+// export. Pixi owns the visible, retained display objects and animation loop.
+export class PixiStage {
+  constructor(svg, host, geometry) {
+    this.svg = svg; this.host = host; this.geometry = geometry; this.P = window.PIXI;
+    this.nodes = new Map(); this.edges = new Map(); this.regions = new Map(); this.marks = new Map(); this.tokens = new Map(); this.wrapLabels = new Map();
+    this.world = new BehaviorWorld(); this.ready = false; this.dirty = true; this.age = 0;
+    this.preference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    this.preference?.addEventListener?.('change', () => this.invalidate());
+    if (this.P && host?.insertBefore) this.initializing = this.initialize();
+  }
+  async initialize() {
+    try {
+      await document.fonts?.ready;
+      const P = this.P; this.app = new P.Application();
+      await this.app.init({ backgroundAlpha: 0, antialias: true, autoDensity: true, resolution: Math.min(2, window.devicePixelRatio || 1), preference: 'webgl', powerPreference: 'low-power', autoStart: false });
+      this.surface = this.app.canvas; this.surface.id = 'paint'; this.surface.setAttribute('aria-hidden', 'true');
+      this.surface.dataset.engine = 'pixi'; this.surface.dataset.version = P.VERSION;
+      this.host.insertBefore(this.surface, this.svg);
+      this.root = new P.Container(); this.app.stage.addChild(this.root);
+      this.regionLayer = new P.Container(); this.markLayer = new P.Container(); this.edgeLayer = new P.Container();
+      this.nodeLayer = new P.Container(); this.effectLayer = new P.Container(); this.headingLayer = new P.Container();
+      this.root.addChild(this.regionLayer, this.markLayer, this.edgeLayer, this.nodeLayer, this.effectLayer, this.headingLayer);
+      this.effectGraphics = new P.Graphics(); this.effectLayer.addChild(this.effectGraphics);
+      this.ready = true; this.resize(); this.sync(); this.update(0);
+      if (!this.ready) return;
+      document.body.dataset.renderer = 'pixi';
+      this.app.ticker.maxFPS = 60; this.app.ticker.add(ticker => this.update(Math.min(.05, ticker.deltaMS / 1000)));
+      this.observer = new ResizeObserver(() => { this.resize(); this.invalidate(); }); this.observer.observe(this.host);
+      document.addEventListener('visibilitychange', () => { if (document.hidden) this.app.ticker.stop(); else this.invalidate(); });
+      this.surface.addEventListener('webglcontextlost', event => { event.preventDefault(); this.fallback(); });
+      this.invalidate();
+    } catch (error) { this.fallback(error); }
+  }
+  fallback(error) {
+    this.ready = false; this.app?.ticker?.stop(); this.surface?.remove();
+    this.host.dataset.graphicsError = String(error?.message || 'Graphics context unavailable').slice(0, 200);
+    document.body.dataset.renderer = 'svg';
+  }
+  resize() {
+    if (!this.ready) return;
+    const rect = this.svg.getBoundingClientRect();
+    const width = Math.max(1, rect.width), height = Math.max(1, rect.height);
+    if (Math.abs(width - this.app.screen.width) > .5 || Math.abs(height - this.app.screen.height) > .5) this.app.renderer.resize(width, height);
+  }
+  invalidate() { this.dirty = true; if (this.ready && !document.hidden) this.app.ticker.start(); }
+  clearChildren(container) { for (const child of container.removeChildren()) child.destroy({ children: true }); }
+  transform(element, object) {
+    const source = element.getAttribute('transform'); if (!source) return;
+    const matrix = new DOMMatrix();
+    for (const match of source.matchAll(/(translate|scale|rotate)\(([^)]+)\)/g)) {
+      const n = match[2].split(/[ ,]+/).filter(Boolean).map(Number);
+      if (match[1] === 'translate') matrix.translateSelf(n[0], n[1] || 0);
+      if (match[1] === 'scale') matrix.scaleSelf(n[0], n[1] ?? n[0]);
+      if (match[1] === 'rotate') { if (n.length === 3) matrix.translateSelf(n[1], n[2]); matrix.rotateSelf(n[0]); if (n.length === 3) matrix.translateSelf(-n[1], -n[2]); }
+    }
+    object.setFromMatrix(new this.P.Matrix(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f));
+  }
+  shapePath(graphics, element) {
+    const tag = element.localName;
+    if (tag === 'rect') graphics.roundRect(pixiNumber(element, 'x'), pixiNumber(element, 'y'), Math.max(0, pixiNumber(element, 'width')), Math.max(0, pixiNumber(element, 'height')), pixiNumber(element, 'rx'));
+    else if (tag === 'circle') graphics.circle(pixiNumber(element, 'cx'), pixiNumber(element, 'cy'), Math.max(0, pixiNumber(element, 'r')));
+    else if (tag === 'ellipse') graphics.ellipse(pixiNumber(element, 'cx'), pixiNumber(element, 'cy'), Math.max(0, pixiNumber(element, 'rx')), Math.max(0, pixiNumber(element, 'ry')));
+    else if (tag === 'path') graphics.path(new this.P.GraphicsPath(element.getAttribute('d') || ''));
+  }
+  dashed(graphics, element, pattern) {
+    const length = element.getTotalLength(), scale = element.getAttribute('pathLength') ? length / Number(element.getAttribute('pathLength')) : 1;
+    const dash = Math.max(.1, pattern[0] * scale), gap = Math.max(.1, (pattern[1] ?? pattern[0]) * scale);
+    for (let start = 0; start < length; start += dash + gap) {
+      const end = Math.min(length, start + dash), point = element.getPointAtLength(start); graphics.moveTo(point.x, point.y);
+      for (let at = start + 3; at < end; at += 3) { const p = element.getPointAtLength(at); graphics.lineTo(p.x, p.y); }
+      const last = element.getPointAtLength(end); graphics.lineTo(last.x, last.y);
+    }
+  }
+  convert(element, inherited = {}) {
+    const P = this.P, style = { ...inherited };
+    for (const key of pixiStyleKeys) if (element.hasAttribute(key)) style[key] = element.getAttribute(key);
+    if (['title', 'defs', 'marker'].includes(element.localName)) return null;
+    let object;
+    if (element.localName === 'text') {
+      const fontSize = Number(style['font-size'] || 16);
+      const textStyle = new P.TextStyle({ fontFamily: (style['font-family'] || 'DM Sans, sans-serif').split(',').map(s => s.trim()), fontSize, fontWeight: style['font-weight'] || '400', fill: style.fill === 'none' ? '#302f2a' : style.fill || '#302f2a', letterSpacing: Number(style['letter-spacing'] || 0), padding: 2 });
+      object = new P.Text({ text: element.textContent || '', style: textStyle, resolution: Math.min(2, window.devicePixelRatio || 1) });
+      const metrics = P.CanvasTextMetrics.measureText(element.textContent || '', textStyle);
+      object.anchor.x = style['text-anchor'] === 'middle' ? .5 : style['text-anchor'] === 'end' ? 1 : 0;
+      object.position.set(pixiNumber(element, 'x'), pixiNumber(element, 'y') - metrics.fontProperties.ascent);
+      object.alpha = Number(style['fill-opacity'] ?? 1);
+    } else if (['rect', 'circle', 'ellipse', 'path'].includes(element.localName)) {
+      object = new P.Graphics();
+      if (style.fill !== 'none') { this.shapePath(object, element); object.fill({ color: style.fill || '#000000', alpha: Number(style['fill-opacity'] ?? 1) }); }
+      if (style.stroke && style.stroke !== 'none') {
+        const dashArray = element.getAttribute('stroke-dasharray');
+        const pattern = dashArray ? dashArray.split(/[ ,]+/).map(Number).filter(Number.isFinite) : [];
+        if (!(pattern[0] === 0 && pattern.slice(1).some(n => n > 0))) {
+          if (pattern.length && pattern[0] > 0 && element.getTotalLength) this.dashed(object, element, pattern); else this.shapePath(object, element);
+          object.stroke({ color: style.stroke, width: Number(style['stroke-width'] || 1), alpha: Number(style['stroke-opacity'] ?? 1), cap: style['stroke-linecap'] || 'butt', join: style['stroke-linejoin'] || 'miter' });
+        }
+      }
+    } else if (['g', 'svg'].includes(element.localName)) {
+      object = new P.Container();
+      for (const child of element.children) { const converted = this.convert(child, style); if (converted) object.addChild(converted); }
+    } else return null;
+    object.alpha *= pixiNumber(element, 'opacity', 1); this.transform(element, object);
+    return object;
+  }
+  rebuild(container, element) { this.clearChildren(container); if (!element) return; const content = this.convert(element); if (content) container.addChild(content); }
+  sync() {
+    this.world.reconcile(this.geometry.scene || { nodes: [], edges: [], behaviors: [] });
+    if (!this.ready) return;
+    try {
+      this.resize();
+      const P = this.P, geometry = this.geometry, now = performance.now();
+      this.surface.dataset.empty = String(!geometry.scene?.nodes.length);
+      for (const [id, record] of this.nodes) if (!geometry.nodes.has(id)) { record.container.destroy({ children: true }); this.nodes.delete(id); }
+      for (const [id, model] of geometry.nodes) {
+        let record = this.nodes.get(id);
+        if (!record) {
+          const container = new P.Container({ label: 'node:' + id }), halo = new P.Graphics(), content = new P.Container(), pool = new P.Container();
+          container.addChild(halo, content, pool); this.nodeLayer.addChild(container);
+          record = { container, halo, content, pool, signature: '', born: now }; this.nodes.set(id, record);
+        }
+        if (record.signature !== model.signature) { this.rebuild(record.content, model.content); record.signature = model.signature; }
+        record.container.position.set(model.point.x, model.point.y);
+        record.halo.clear();
+        if (geometry.focusIds.includes(id)) {
+          const size = model.size || { width: 210, height: 110 };
+          record.halo.roundRect(-size.width / 2 - 11, -size.height / 2 - 11, size.width + 22, size.height + 22, 16).fill({ color: '#cb4b31', alpha: .045 }).stroke({ color: '#cb4b31', alpha: .28, width: .9 });
+        }
+      }
+      this.syncDecorations(); this.syncEdges();
+      this.surface.dataset.nodes = String(this.nodes.size); this.invalidate();
+    } catch (error) { this.fallback(error); }
+  }
+  syncDecorations() {
+    const P = this.P;
+    for (const [id, object] of this.regions) if (!this.geometry.regions.has(id)) { object.container.destroy({ children: true }); this.regions.delete(id); }
+    for (const [id, model] of this.geometry.regions) {
+      let object = this.regions.get(id);
+      if (!object) { object = { container: new P.Container(), signature: '' }; this.regions.set(id, object); this.regionLayer.addChild(object.container); }
+      const signature = JSON.stringify([model.point.width, model.point.height, model.label.textContent, model.rect.getAttribute('fill-opacity')]);
+      if (signature !== object.signature) {
+        this.clearChildren(object.container);
+        for (const element of model.group.children) { const child = this.convert(element); if (child) object.container.addChild(child); }
+        object.signature = signature;
+      }
+      object.container.position.set(model.point.x, model.point.y);
+    }
+    // These small vector groups carry numbered timeline marks and the heading.
+    const markSignature = this.geometry.markLayer?.innerHTML || '';
+    if (markSignature !== this.markSignature) { this.rebuild(this.markLayer, this.geometry.markLayer); this.markSignature = markSignature; }
+    const headingSignature = this.geometry.heading?.innerHTML || '';
+    if (headingSignature !== this.headingSignature) { this.rebuild(this.headingLayer, this.geometry.heading); this.headingSignature = headingSignature; }
+  }
+  syncEdges() {
+    const P = this.P;
+    for (const [id, record] of this.edges) if (!this.geometry.edges.has(id)) { record.container.destroy({ children: true }); this.edges.delete(id); }
+    for (const [id, model] of this.geometry.edges) {
+      let record = this.edges.get(id);
+      if (!record) {
+        const container = new P.Container(), line = new P.Graphics(), arrow = new P.Graphics(), label = new P.Container();
+        container.addChild(line, arrow, label); this.edgeLayer.addChild(container);
+        record = { container, line, arrow, label, signature: '', born: performance.now(), model }; this.edges.set(id, record);
+        this.rebuild(label, model.label);
+      }
+      record.model = model; if (record.label.children[0]) this.transform(model.label, record.label.children[0]);
+    }
+  }
+  routePoint(path, progress) {
+    if (!path?.length) return { x: 0, y: 0 };
+    if (path.length === 1) return this.geometry.nodes.get(path[0])?.point || { x: 0, y: 0 };
+    const segments = [];
+    for (let i = 0; i < path.length - 1; i++) {
+      const edge = [...this.geometry.edges.values()].find(e => e.edge.from === path[i] && e.edge.to === path[i + 1]);
+      if (edge) { const length = edge.path.getTotalLength(); segments.push({ edge, length }); }
+    }
+    let distance = Math.max(0, Math.min(1, progress)) * segments.reduce((sum, s) => sum + s.length, 0);
+    for (const segment of segments) { if (distance <= segment.length) return segment.edge.path.getPointAtLength(distance); distance -= segment.length; }
+    return this.geometry.nodes.get(path.at(-1))?.point || { x: 0, y: 0 };
+  }
+  poolPlan(behavior, id) {
+    const model = this.geometry.nodes.get(id); if (!model) return null;
+    const size = model.size || { width: 270, height: 132 }, count = Math.min(4, behavior.quantity || 2), rowHeight = Math.min(29, (size.height - 40) / count - 5);
+    const rows = Array.from({ length: count }, (_, i) => ({ x: model.point.x - size.width / 2 + 15, y: model.point.y - size.height / 2 + 33 + i * (rowHeight + 5), width: size.width - 30, height: rowHeight, label: behavior.quantity ? 'Worker ' + (i + 1) : 'Worker' }));
+    const label = behavior.quantity ? `${behavior.quantity} parallel workers` : 'Parallel workers · …';
+    return { id, x: model.point.x, y: model.point.y, width: size.width, height: size.height, rows, label: (behavior.state === 'proposed' ? 'Proposed · ' : behavior.state === 'paused' ? 'Paused · ' : '') + label, state: behavior.state };
+  }
+  effectsPlan() {
+    const scene = this.world.scene, pools = [], tokens = [], buffers = [], wraps = [];
+    for (const behavior of scene.behaviors || []) {
+      if (behavior.kind === 'parallel') for (const id of behavior.targets) { const pool = this.poolPlan(behavior, id); if (pool) pools.push(pool); }
+      if (behavior.kind === 'wrap') {
+        const records = behavior.targets.map(id => this.geometry.nodes.get(id)).filter(Boolean); if (!records.length) continue;
+        const left = Math.min(...records.map(r => r.point.x - (r.size?.width || 210) / 2)) - 22;
+        const top = Math.min(...records.map(r => r.point.y - (r.size?.height || 110) / 2)) - 37;
+        wraps.push({ id: behavior.id, x: left, y: top, width: Math.max(...records.map(r => r.point.x + (r.size?.width || 210) / 2)) + 22 - left, height: Math.max(...records.map(r => r.point.y + (r.size?.height || 110) / 2)) + 22 - top, label: behavior.label, state: behavior.state });
+      }
+    }
+    for (const pile of this.world.piles.values()) {
+      const model = this.geometry.nodes.get(pile.descriptor.targets[0]); if (!model || pile.descriptor.state === 'proposed') continue;
+      const size = model.size || { width: 210, height: 110 };
+      buffers.push({ id: pile.descriptor.id, target: pile.descriptor.targets[0], ...model.point, size, congested: pile.descriptor.state === 'congested', label: pile.descriptor.label });
+      pile.backlog.forEach((token, index) => tokens.push({ id: token.id, x: model.point.x - Math.min(7, pile.backlog.length - 1) * 7 + index % 8 * 14, y: model.point.y + size.height / 2 + 17 + Math.floor(index / 8) * 12, color: '#cb6545', alpha: 1 }));
+    }
+    for (const flow of this.world.flows.values()) {
+      const d = flow.descriptor, settings = this.world.settings(flow), buffer = this.geometry.nodes.get(settings.buffer);
+      if (!buffer || settings.state === 'proposed') continue;
+      if (settings.buffered) buffers.push({ id: d.id, target: settings.buffer, x: buffer.point.x, y: buffer.point.y, size: buffer.size || { width: 210, height: 110 }, congested: settings.state === 'congested', label: this.world.scene.behaviors.find(b => b.kind === 'accumulate' && b.targets.includes(settings.buffer))?.label || '' });
+      for (const token of flow.incoming) {
+        const path = behaviorPath(scene, token.source || d.sources[0], settings.buffered ? settings.buffer : token.target || d.targets[0]);
+        tokens.push({ id: token.id, ...this.routePoint(path, token.progress), color: '#6385aa', alpha: 1 });
+      }
+      flow.backlog.forEach((token, index) => tokens.push({ id: token.id, x: buffer.point.x - Math.min(7, flow.backlog.length - 1) * 7 + index % 8 * 14, y: buffer.point.y + (buffer.size?.height || 110) / 2 + 17 + Math.floor(index / 8) * 12, color: settings.state === 'congested' ? '#cb6545' : '#63917e', alpha: 1 }));
+      for (const token of flow.outgoing) {
+        const pool = pools.find(p => p.id === (token.target || d.targets[0])), path = behaviorPath(scene, settings.buffer, token.target || d.targets[0]);
+        let point = this.routePoint(path, token.progress);
+        if (pool && token.progress > .75) {
+          const row = pool.rows[token.lane % pool.rows.length], amount = (token.progress - .75) * 4;
+          point = { x: point.x + (row.x + 12 - point.x) * amount, y: point.y + (row.y + row.height / 2 - point.y) * amount };
+        }
+        tokens.push({ id: token.id, ...point, color: '#3c8b74', alpha: Math.min(1, (1 - token.progress) * 5) });
+      }
+    }
+    return { pools, tokens, buffers, wraps };
+  }
+  nativeText(content, x, y, size = 11, color = '#5a736b') {
+    return new this.P.Text({ text: content, x, y, style: { fontFamily: ['DM Sans', 'sans-serif'], fontSize: size, fill: color } });
+  }
+  drawEffects(plan) {
+    const P = this.P, g = this.effectGraphics; g.clear();
+    for (const [id, record] of this.nodes) {
+      const pool = plan.pools.find(p => p.id === id); record.content.visible = !pool;
+      const signature = pool && JSON.stringify([pool.width, pool.height, pool.label, pool.state, pool.rows.length]);
+      if (record.poolSignature !== signature) {
+        this.clearChildren(record.pool); record.poolSignature = signature;
+        if (pool) {
+          const shape = new P.Graphics();
+          shape.roundRect(-pool.width / 2, -pool.height / 2, pool.width, pool.height, 10).fill('#f3f8f2').stroke({ color: '#b4cfc0', width: 1 });
+          record.pool.addChild(shape, this.nativeText(pool.label, -pool.width / 2 + 15, -pool.height / 2 + 10, 12));
+          pool.rows.forEach(row => {
+            const x = row.x - pool.x, y = row.y - pool.y;
+            shape.roundRect(x, y, row.width, row.height, 5).fill({ color: '#d8e9df', alpha: pool.state === 'proposed' ? .5 : .9 });
+            shape.circle(x + 11, y + row.height / 2, 3).fill('#4d8b72');
+            record.pool.addChild(this.nativeText(row.label, x + 23, y + Math.max(2, (row.height - 12) / 2), 11));
+          });
+        }
+      }
+    }
+    for (const pool of plan.pools) {
+      const port = { x: pool.x - pool.width / 2 - 14, y: pool.y };
+      for (const row of pool.rows) g.moveTo(port.x, port.y).bezierCurveTo(port.x + 16, port.y, row.x - 12, row.y + row.height / 2, row.x + 4, row.y + row.height / 2).stroke({ color: '#659a84', width: 1.25, alpha: pool.state === 'proposed' ? .35 : .8 });
+    }
+    for (const buffer of plan.buffers) if (buffer.congested) g.roundRect(buffer.x - buffer.size.width / 2 - 7, buffer.y - buffer.size.height / 2 - 7, buffer.size.width + 14, buffer.size.height + 14, 14).stroke({ color: '#ce6f50', alpha: this.preference?.matches ? .5 : .25 + (Math.sin(this.world.time * 2) + 1) * .15, width: 2 });
+    for (const wrap of plan.wraps) {
+      g.roundRect(wrap.x, wrap.y, wrap.width, wrap.height, 14).stroke({ color: '#6b8aa6', alpha: .7, width: 1.6 });
+      const p = this.preference?.matches || ['paused', 'proposed'].includes(wrap.state) ? 0 : (this.world.time * .12) % 1, perimeter = 2 * (wrap.width + wrap.height), distance = p * perimeter;
+      let x = wrap.x, y = wrap.y;
+      if (distance < wrap.width) x += distance;
+      else if (distance < wrap.width + wrap.height) { x += wrap.width; y += distance - wrap.width; }
+      else if (distance < 2 * wrap.width + wrap.height) { x += 2 * wrap.width + wrap.height - distance; y += wrap.height; }
+      else y += perimeter - distance;
+      g.circle(x, y, 3).fill('#5f85ac');
+    }
+    const wrapIds = new Set(plan.wraps.map(w => w.id));
+    for (const [id, label] of this.wrapLabels) if (!wrapIds.has(id)) { label.destroy(); this.wrapLabels.delete(id); }
+    for (const wrap of plan.wraps) {
+      let label = this.wrapLabels.get(wrap.id);
+      if (!label) { label = this.nativeText('', 0, 0, 11, '#5f7e9a'); this.effectLayer.addChild(label); this.wrapLabels.set(wrap.id, label); }
+      label.text = (wrap.state === 'proposed' ? 'Proposed · ' : '') + wrap.label; label.position.set(wrap.x + 12, wrap.y + 8);
+    }
+    const tokenIds = new Set(plan.tokens.map(t => t.id));
+    for (const [id, token] of this.tokens) if (!tokenIds.has(id)) { token.destroy(); this.tokens.delete(id); }
+    for (const token of plan.tokens) {
+      let object = this.tokens.get(token.id);
+      if (!object) { object = new P.Graphics(); object.roundRect(-5, -3, 10, 6, 2).fill('#ffffff'); object.position.set(token.x, token.y); this.tokens.set(token.id, object); this.effectLayer.addChild(object); }
+      const blend = this.preference?.matches ? 1 : .28;
+      object.x += (token.x - object.x) * blend; object.y += (token.y - object.y) * blend; object.tint = token.color; object.alpha = token.alpha;
+    }
+  }
+  update(seconds) {
+    if (!this.ready) return;
+    try {
+      const reduced = this.preference?.matches, now = performance.now();
+      if (!reduced) this.world.step(seconds);
+      const box = this.svg.viewBox.baseVal, width = this.app.screen.width, height = this.app.screen.height;
+      const scale = Math.min(width / Math.max(1, box.width), height / Math.max(1, box.height));
+      this.root.scale.set(scale); this.root.position.set((width - box.width * scale) / 2 - box.x * scale, (height - box.height * scale) / 2 - box.y * scale);
+      let entering = false;
+      for (const record of this.nodes.values()) { const progress = reduced ? 1 : Math.min(1, (now - record.born) / 420); record.container.alpha = progress; if (progress < 1) entering = true; }
+      for (const record of this.edges.values()) {
+        const path = record.model.path, d = path.getAttribute('d') || '', progress = reduced ? 1 : Math.min(1, (now - record.born) / 600);
+        const focused = this.geometry.focusIds.includes(record.model.edge.from) && this.geometry.focusIds.includes(record.model.edge.to), signature = d + ':' + progress.toFixed(3) + ':' + focused;
+        if (signature !== record.signature && d) {
+          record.signature = signature; record.line.clear(); record.arrow.clear();
+          const length = path.getTotalLength(), end = length * progress, steps = Math.max(2, Math.ceil(end / 9));
+          for (let i = 0; i <= steps; i++) { const p = path.getPointAtLength(end * i / steps); if (!i) record.line.moveTo(p.x, p.y); else record.line.lineTo(p.x, p.y); }
+          record.line.stroke({ color: focused ? '#cb6545' : '#a3aa9f', width: 1.3 });
+          if (progress === 1 && length > 2) {
+            const p = path.getPointAtLength(length), before = path.getPointAtLength(length - 2), angle = Math.atan2(p.y - before.y, p.x - before.x), c = Math.cos(angle), s = Math.sin(angle);
+            record.arrow.moveTo(p.x, p.y).lineTo(p.x - 8 * c + 3 * s, p.y - 8 * s - 3 * c).lineTo(p.x - 8 * c - 3 * s, p.y - 8 * s + 3 * c).closePath().fill('#929b8c');
+          }
+        }
+        if (progress < 1) entering = true;
+      }
+      const plan = this.effectsPlan(); this.drawEffects(plan);
+      this.surface.dataset.flows = String(this.world.flows.size); this.surface.dataset.waiting = String(this.world.snapshot().reduce((n, f) => n + f.waiting, 0));
+      this.surface.dataset.particles = String(this.tokens.size); this.surface.dataset.workers = String(plan.pools.reduce((n, p) => n + p.rows.length, 0));
+      this.surface.dataset.wraps = String(plan.wraps.length);
+      this.app.renderer.render({ container: this.app.stage });
+      this.dirty = false;
+      if ((reduced || !this.world.moving) && !entering) this.app.ticker.stop();
+    } catch (error) { this.fallback(error); }
+  }
+  exportOverlay(svg) {
+    const ns = 'http://www.w3.org/2000/svg', make = (tag, attrs, text) => { const el = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v)); if (text !== undefined) el.textContent = text; return el; };
+    const plan = this.effectsPlan(), group = make('g', { 'data-illustrative-motion': 'snapshot' });
+    for (const pool of plan.pools) {
+      const original = [...svg.querySelectorAll('[data-node]')].find(n => n.getAttribute('data-node') === pool.id)?.querySelector('.concept-content');
+      if (original) original.setAttribute('opacity', 0);
+      group.append(make('rect', { x: pool.x - pool.width / 2, y: pool.y - pool.height / 2, width: pool.width, height: pool.height, rx: 10, fill: '#f3f8f2', stroke: '#b4cfc0' }), make('text', { x: pool.x - pool.width / 2 + 15, y: pool.y - pool.height / 2 + 22, 'font-size': 12, fill: '#5a736b', 'font-family': 'sans-serif' }, pool.label));
+      for (const row of pool.rows) group.append(make('rect', { x: row.x, y: row.y, width: row.width, height: row.height, rx: 5, fill: '#d8e9df' }), make('text', { x: row.x + 23, y: row.y + row.height / 2 + 4, 'font-size': 11, fill: '#5a736b', 'font-family': 'sans-serif' }, row.label));
+    }
+    for (const token of plan.tokens) group.append(make('rect', { x: token.x - 5, y: token.y - 3, width: 10, height: 6, rx: 2, fill: token.color }));
+    for (const wrap of plan.wraps) group.append(make('rect', { x: wrap.x, y: wrap.y, width: wrap.width, height: wrap.height, rx: 14, fill: 'none', stroke: '#6b8aa6', 'stroke-width': 1.6 }), make('text', { x: wrap.x + 12, y: wrap.y + 20, 'font-size': 11, fill: '#5f7e9a', 'font-family': 'sans-serif' }, wrap.label));
+    svg.append(group);
+  }
+}

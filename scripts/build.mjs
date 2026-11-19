@@ -1,14 +1,24 @@
 import fs from 'node:fs';
+import { build as bundle } from 'esbuild';
 const manifest = JSON.parse(fs.readFileSync('.openai/hosting.json', 'utf8'));
 const files = {};
-for (const [name, type] of Object.entries({ 'index.html': 'text/html; charset=utf-8', 'style.css': 'text/css; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'scene.mjs': 'text/javascript; charset=utf-8', 'live-engine.mjs': 'text/javascript; charset=utf-8', 'understanding.mjs': 'text/javascript; charset=utf-8', 'canvas.mjs': 'text/javascript; charset=utf-8', 'rich-scene.mjs': 'text/javascript; charset=utf-8', 'visual-components.mjs': 'text/javascript; charset=utf-8', 'camera.mjs': 'text/javascript; charset=utf-8' })) {
+const pixi = await bundle({ entryPoints: ['client/pixi-vendor.mjs'], bundle: true, minify: true, write: false, platform: 'browser', format: 'iife', target: 'es2022', legalComments: 'eof' });
+files['/pixi.js'] = { type: 'text/javascript; charset=utf-8', content: pixi.outputFiles[0].text };
+const packages = JSON.parse(fs.readFileSync('package-lock.json', 'utf8')).packages;
+const notices = [];
+for (const [path, info] of Object.entries(packages)) if (path.startsWith('node_modules/') && !info.dev) {
+  const license = ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'LICENSE-MIT'].map(name => path + '/' + name).find(file => fs.existsSync(file));
+  if (license) notices.push(path + '\n' + fs.readFileSync(license, 'utf8'));
+}
+files['/licenses/third-party.txt'] = { type: 'text/plain; charset=utf-8', content: notices.join('\n\n') };
+for (const [name, type] of Object.entries({ 'index.html': 'text/html; charset=utf-8', 'style.css': 'text/css; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'scene.mjs': 'text/javascript; charset=utf-8', 'live-engine.mjs': 'text/javascript; charset=utf-8', 'understanding.mjs': 'text/javascript; charset=utf-8', 'canvas.mjs': 'text/javascript; charset=utf-8', 'rich-scene.mjs': 'text/javascript; charset=utf-8', 'visual-components.mjs': 'text/javascript; charset=utf-8', 'camera.mjs': 'text/javascript; charset=utf-8', 'behaviors.mjs': 'text/javascript; charset=utf-8', 'pixi-stage.mjs': 'text/javascript; charset=utf-8', 'behavior-demo.mjs': 'text/javascript; charset=utf-8' })) {
   let content = fs.readFileSync('client/' + name, 'utf8');
   if (name === 'app.js') {
     const sharedClient = fs.readFileSync('client/scene.mjs', 'utf8').replace(/^export /gm, '');
     const engine = fs.readFileSync('client/live-engine.mjs', 'utf8').replace(/^export /gm, '');
     const understanding = fs.readFileSync('client/understanding.mjs', 'utf8').replace(/^import .*?;\n/gm, '').replace(/^export /gm, '');
     const canvas = fs.readFileSync('client/canvas.mjs', 'utf8').replace(/^import .*?;\n/gm, '').replace(/^export /gm, '');
-    const richer = ['rich-scene.mjs', 'visual-components.mjs', 'camera.mjs'].map(name => fs.readFileSync('client/' + name, 'utf8').replace(/^import .*?;\n/gm, '').replace(/^export /gm, '')).join('\n');
+    const richer = ['rich-scene.mjs', 'behaviors.mjs', 'visual-components.mjs', 'camera.mjs', 'pixi-stage.mjs', 'behavior-demo.mjs'].map(name => fs.readFileSync('client/' + name, 'utf8').replace(/^import .*?;\n/gm, '').replace(/^export /gm, '')).join('\n');
     const app = content.replace(/^import .*?;\n/gm, '');
     content = '(function () { \"use strict\";\n' + sharedClient + '\n' + richer + '\n' + understanding + '\n' + canvas + '\n' + engine + '\n' + app + '\n})();';
   }
@@ -20,6 +30,7 @@ for (const name of fs.readdirSync('client/fonts')) {
 }
 let shared = fs.readFileSync('client/scene.mjs', 'utf8').replace(/^export /gm, '');
 shared += '\n' + fs.readFileSync('client/rich-scene.mjs', 'utf8').replace(/^import .*?;\n/gm, '').replace(/^export /gm, '');
+shared += '\n' + fs.readFileSync('client/behaviors.mjs', 'utf8').replace(/^import .*?;\n/gm, '').replace(/^export /gm, '');
 shared += '\n' + fs.readFileSync('client/understanding.mjs', 'utf8').replace(/^import .*?;\n/gm, '').replace(/^export /gm, '');
 const credentialStore = fs.readFileSync('worker/connection-store.mjs', 'utf8').replace(/^export /gm, '');
 let worker = fs.readFileSync('worker/index.mjs', 'utf8').replace(/^import .*?;\n/gm, '');

@@ -12,7 +12,9 @@ Browser speech recognition produces interim and final transcript updates. The si
 
 The model chooses `update`, `focus`, or `hold` in one streaming request. It receives the current diagram, the latest transcript change and up to 2,400 characters of preceding context. It can ignore chatter/repetition, direct attention to existing concepts, or revise the picture while preserving IDs and unaffected ideas. The prompt explicitly preserves negation, corrections, conditions, tentative proposals and meaningful short replies. Only pure vocal fillers such as “um, uh” are skipped locally; the original transcript stays intact. Older open tabs retain the original scene response format.
 
-The SVG renderer keeps keyed components and connections between updates. New concepts gently appear, connections draw in, and layout changes interpolate existing positions and camera size. Proposed ideas use a dashed outline and a visible “Proposed” label, including on phones. The model's current concepts receive a warm highlight; while listening, a subtle pulse and moving ink on the relevant connection indicate the active thread. Chatter and focus-only responses do not rebuild the diagram or add undo entries. Reduced-motion preferences disable movement, and SVG export settles layout into a static, readable diagram.
+PixiJS is the visible renderer, with retained native graphics and text, animated entrances and connections, and interpolated positions and camera framing. The existing keyed SVG supplies layout geometry, accessible scene descriptions, vector export and a fallback if WebGL is unavailable. Only trusted component primitives are converted to Pixi graphics. Proposed ideas use a dashed outline and a visible “Proposed” label, including on phones. The model's current concepts receive a warm highlight. Chatter and focus-only responses do not rebuild the diagram or add undo entries. Reduced-motion preferences disable movement, and SVG export includes a static snapshot of the visual behaviors.
+
+Protocol 3 adds a bounded behavior catalog: flow, accumulate, parallel and wrap. The model chooses behaviors from the meaning of the discussion. Requests travel along supported graph routes; overload builds a visible backlog; inserting a queue moves existing waiting work into it; parallel worker lanes process the buffer; a decorator encloses its handler. Stable behavior IDs preserve tokens and backlog between updates. Explicit worker counts are respected, and unspecified counts use representative lanes with an ellipsis. Proposed and paused behaviors stay still. Motion is labeled illustrative: token counts and animation rates are never presented as measured throughput or backlog. Adding workers does not imply the bottleneck is resolved unless the speaker says so.
 
 The live path has no regex parser or automatic fake visual fallback. Sample diagrams are explicitly labeled prepared examples. No configured model returns an actionable setup state.
 
@@ -20,7 +22,7 @@ The current generation protocol lets the model compose a visual explanation usin
 
 The Follow control gently frames the concepts named by the model's focus IDs. It keeps long scenes readable on phones and moves with the developing explanation. Panning or zooming takes precedence; Fit shows the entire composition, and Follow resumes attention tracking. Reduced-motion preferences settle both layout and camera immediately. Prepared examples include layers, a four-stage roadmap, and a comparison with real sample numbers and an explicitly supplied quote. They use the same renderer as the live path and remain labeled samples.
 
-Protocol 2 uses a strict, bounded schema with up to 16 nodes, 32 edges and four groups. It renders complete components progressively and uses a single model call per meaningful transcript update. Protocol 1 and the original plain scene protocol remain available for older tabs. The richer contract and validation live in client/rich-scene.mjs, reusable SVG components in client/visual-components.mjs, and camera interpolation in client/camera.mjs. No model-generated HTML, JavaScript or SVG is executed.
+Protocol 3 uses a strict, bounded schema with up to 16 nodes, 32 edges, four groups and eight behaviors. It renders complete components progressively and uses a single model call per meaningful transcript update. Protocols 2, 1 and the original plain scene protocol remain available for older tabs. The contracts and validation live in client/rich-scene.mjs and client/behaviors.mjs, reusable visual components in client/visual-components.mjs, Pixi rendering in client/pixi-stage.mjs, and camera interpolation in client/camera.mjs. No model-generated HTML, JavaScript or SVG is executed. The prepared “Watch a system come to life” example shows overload, queue insertion and parallel draining through the same renderer; it is clearly labeled as prepared animation.
 
 ## Model access
 
@@ -36,14 +38,15 @@ Sites dispatch enforces the existing owner-only audience. The app stays private;
 
 ## Build and checks
 
-No runtime dependencies. Node 22 or later:
+Node 22 or later. PixiJS is bundled locally; esbuild is a build dependency. Install the pinned lockfile before building:
 
 ```sh
-node --test tests/*.test.mjs
-node scripts/build.mjs
+npm ci
+npm test
+npm run build
 ```
 
-Source assets live in `client/`, shared scene validation in `client/scene.mjs`, and the backend in `worker/index.mjs`. The build combines the browser modules into one deferred script, so the controls do not rely on module imports in embedded browsers. The deterministic build embeds the assets into a Worker module at `dist/server/index.js`. Package `.openai/hosting.json` and `dist/` for Sites.
+Source assets live in `client/`, shared scene validation in `client/scene.mjs`, and the backend in `worker/index.mjs`. The build combines the browser modules into one deferred script and bundles Pixi separately at `/pixi.js`, so the controls do not rely on module imports or a CDN. The Pixi CSP-safe uniform synchronizers preserve `script-src 'self'` without permitting eval. Third-party licenses are served at `/licenses/third-party.txt`. The deterministic build embeds the assets into a Worker module at `dist/server/index.js`. Package `.openai/hosting.json` and `dist/` for Sites.
 
 The browser regression uses installed Playwright and Chromium (`CANVAS_CHROMIUM` can override the executable). Run `npm run test:browser` and `npm run test:remember` after building. The latter checks reload, a restored browser session, key invisibility to page scripts, generation without key entry, and Forget. It checks native browser timer behavior, successful connection confirmation, typed and simulated spoken diagram generation, clear, samples, and rejected keys.
 
@@ -56,3 +59,5 @@ Run `npm run test:app-connection` for the independent desktop/phone regression a
 Run `npm run test:living-canvas` for the Chromium regression covering persistent DOM identity, animated entrances and layout, local filler skipping, semantic holds, focus, corrections, reduced motion, mobile attention, undo, and static SVG export.
 
 Run `npm run test:rich-canvas` for rich protocol and actual DOM rendering checks: composition changes, groups, metrics, quotes, proportion rings, timelines, camera interpolation, readable phone focus, manual pan/fit precedence, semantic hold, state badges, and standalone SVG export. Unit checks also cover layout bounds and separation in all seven forms.
+
+Run `npm run test:pixi` for actual Chromium GPU rendering under the production CSP, changing animation pixels, persistent backlog through queue insertion, parallel draining, corrected worker counts, wrapping, mute, static reduced motion, mobile framing, clearing and valid vector export. These browser checks use mocked provider responses; unit checks also validate supported routes and bounded persistent animation state.

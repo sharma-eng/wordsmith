@@ -38,6 +38,7 @@
   <div id="app-starting" role="status">Opening your canvas…</div>
   <main id="canvas" aria-label="Visual canvas">
     <svg id="visual" viewBox="0 0 1100 660" role="img" aria-label="Live generated diagram" data-empty="true"></svg>
+    <span id="motion-caption" class="motion-caption" hidden>Illustrative flow</span>
     <div id="empty-state" class="empty-state">
       <div class="thought-mark" aria-hidden="true"><svg viewBox="0 0 110 56"><path d="M8 28h17c10 0 11-18 20-18s10 36 20 36 10-18 20-18h17"/><circle cx="8" cy="28" r="2.5"/><circle cx="102" cy="28" r="2.5"/></svg></div>
       <h1>Talk it<br><em>into view.</em></h1>
@@ -50,7 +51,7 @@
     <div class="panel-heading"><span class="micro-label">A FEW STARTING POINTS</span><button id="close-examples" class="icon-control" aria-label="Close examples"><svg><use href="#i-close"/></svg></button></div>
     <h2>Borrow a thought.</h2>
     <div id="examples" class="example-list"></div>
-    <button id="demo" class="demo-control">Watch a thought unfold <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+    <button id="demo" class="demo-control">Watch a system come to life <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
     <p class="panel-note">Prepared examples. Your own ideas use your connected model.</p>
   </section>
   <aside id="transcript-panel" class="transcript-drawer" aria-label="Transcript" hidden>
@@ -61,6 +62,7 @@
     <p class="panel-note">*Your connected model receives the transcript. Browser speech services may process audio remotely.</p>
   </aside>
   <div class="voice-dock">
+    <div id="story-controls" class="story-controls" hidden><span id="story-chapter"></span><button id="story-next" class="inline-control"></button></div>
     <div id="model-notice" class="model-notice" role="status" hidden><span id="model-message">No API key is saved for this app yet.</span><button id="retry" class="inline-control" hidden>Retry</button><button id="setup-model" class="inline-control">Save app connection <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
     <div class="voice-row">
       <button id="mic" class="voice-button" aria-pressed="false" aria-describedby="status"><span class="voice-symbol" aria-hidden="true"><svg><use id="mic-icon" href="#i-mic"/></svg></span><span id="mic-label">Start speaking</span><kbd>space</kbd></button>
@@ -84,6 +86,7 @@
       <p class="panel-note">Save your key once for this private app. It is encrypted on the server and works on your other devices. Disconnect app removes that saved connection. API usage is billed to your key’s account.</p>
     </form>
   </div>
+  <script defer src="pixi.js"></script>
   <script defer src="app.js"></script>
 </body>
 </html>

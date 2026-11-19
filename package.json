@@ -9,6 +9,13 @@
     "test:remember": "node tests/browser-remember.cjs",
     "test:app-connection": "node tests/browser-app-connection.cjs",
     "test:living-canvas": "node tests/browser-living-canvas.cjs",
-    "test:rich-canvas": "node tests/browser-rich-canvas.cjs"
+    "test:rich-canvas": "node tests/browser-rich-canvas.cjs",
+    "test:pixi": "node tests/browser-pixi.cjs"
+  },
+  "dependencies": {
+    "pixi.js": "8.23.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }

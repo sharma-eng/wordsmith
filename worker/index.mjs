@@ -1,6 +1,7 @@
 import { sceneSchema, validateScene } from '../client/scene.mjs';
-import { visualDecisionSchema, richDecisionSchema } from '../client/understanding.mjs';
+import { visualDecisionSchema, richDecisionSchema, behaviorDecisionSchema } from '../client/understanding.mjs';
 import { validateRichScene, richLayouts } from '../client/rich-scene.mjs';
+import { validateBehaviorScene } from '../client/behaviors.mjs';
 import { readRememberedConnection, rememberConnection, forgetConnectionCookie, readAppConnection, saveAppConnection, forgetAppConnection } from './connection-store.mjs';
 
 const instructions = `You are the visual thinking partner in a live meeting. Read the ongoing transcript and maintain a concise, useful diagram of the ideas being discussed. You must reason about the meaning of ordinary spoken language, NOT turn sentences into boxes.
@@ -53,6 +54,22 @@ Each edge must be supported by spoken meaning. Visual grouping and timeline orde
 const richGenerationInstructions = instructions
   .replace('Select a layout from flow, architecture, mindmap, cards. Select each component kind from actor, process, database, queue, decision, note, code.', 'Select a visual form from flow, architecture, mindmap, cards, timeline, comparison, layers. Select component kinds from actor, process, database, queue, decision, note, code, metric, quote, milestone.')
   .replace('with title, type, nodes then edges in that order', 'with title, type, groups, nodes then edges in that order') + semanticInstructions + compositionInstructions;
+
+const behaviorInstructions = `
+LIVE SCENE BEHAVIORS, PROTOCOL 3: The visible canvas is a persistent PixiJS scene. Alongside the rich scene, direct reusable visual behaviors that explain what is happening. Include the required behaviors array after edges. Use behaviors=[] for statements that do not imply movement or containment; the ordinary rich compositions remain available. Never emit executable code.
+The runtime supports four behaviors. Each has stable id, kind, sources (node IDs), targets (node IDs), via (one node ID or ""), state, quantity (explicit worker count or null), label (short spoken meaning):
+- flow: moving requests/messages/items along the stated directed edges. sources are upstream nodes, targets are downstream nodes, via identifies an intermediate queue/buffer if present. Include the actual directed edges connecting the route, including intermediate services. Do not animate an invented relationship.
+- accumulate: work visibly builds up at targets[0]. Use it when the speaker says work piles up, a queue fills, or a component is overloaded. sources may be empty. With state=congested the pile grows; with state=running it clears. Only show clearing when the speaker describes relief or draining; adding workers alone does not prove the bottleneck is fixed.
+- parallel: a worker pool fans into simultaneous lanes. sources identify the queue/upstream service, targets identify one pool node (prefer a hero process node labeled Workers). quantity is the actual explicitly spoken worker count; use null for 'more workers' or unspecified parallelism. The runtime uses representative lanes with an ellipsis when the count is unknown. Preserve one stable pool node; do not duplicate the whole graph for each worker. Include a flow along the spoken path so items actually travel to the lanes.
+- wrap: a visible scope encloses a handler/function/component. targets are enclosed node IDs; sources may identify the decorator/wrapper. label names the stated concern, such as Validation and logging. Use this for actual wrapping or enclosing meaning, not as a generic highlight.
+States: running is active illustrative behavior; congested is overloaded/piling up; paused means explicitly stopped; proposed means a tentative change. Proposed components and their routes remain visibly proposed and do not run as established facts. A future suggestion is not a completed deployment. Keep confirmed routes when illustrating a separate tentative alternative. All token motion is conceptual; never turn the internal animation speed or drawn token count into a claimed measurement.
+Keep behavior IDs stable as the discussion evolves. If the source requests flow has id=requests, reuse it after adding a queue and change via to that queue. If a backlog moves from a service to an inserted queue, keep its behavior ID and update targets. Reuse worker and service IDs, and update quantity when the speaker changes the count. Remove obsolete behavior and edges on corrections. At most 8 behaviors. Ignore filler with hold; hold and focus do not restart any behavior.
+Example progression, driven by speech:
+1. 'Requests overwhelm the API' => Requests -> API; flow sources=[requests], targets=[api], via="", state=congested; accumulate targets=[api], state=congested.
+2. 'Put a queue in front of the API' => Requests -> Queue -> API; reuse the flow ID, set via=queue, and move the same accumulation behavior to queue. Do not retain the obsolete direct Requests -> API edge unless the speaker says it is still used.
+3. 'Add three workers to consume the queue and drain the backlog' => Queue -> Workers; reuse the request flow with via=queue and targets=[workers], add parallel sources=[queue], targets=[workers], quantity=3, state=running; set the queue accumulation to running so the existing pile drains. Preserve unrelated useful components without inventing new connections to them.
+If the speaker only says 'add workers' while describing continuing overload, show parallelism and keep the congestion. 'Actually two workers' updates that same pool quantity to 2. 'No queue, keep it synchronous' removes the queue and its accumulation and restores only the supported synchronous route.
+Prefer a connected architecture/flow for these processing explanations so buffer insertion and worker fan-out are spatially clear. Metrics and timelines do not automatically imply animated requests. Pick behaviors because of the spoken meaning, not to fill the screen.`;
 
 function json(value, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extraHeaders } });
@@ -113,9 +130,10 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
     if (key.length > 512) return json({ error: 'Invalid API credential.' }, 400);
     const model = env.OPENAI_API_KEY ? env.OPENAI_MODEL || 'gpt-4.1-mini' : String(body.model || activeConnection?.model || 'gpt-4.1-mini');
     if (!/^[a-zA-Z0-9._:-]{1,100}$/.test(model)) return json({ error: 'Invalid model name.' }, 400);
-    const rich = !connectionCheck && body.visualProtocol === 2;
+    const behavioral = !connectionCheck && body.visualProtocol === 3;
+    const rich = !connectionCheck && (body.visualProtocol === 2 || behavioral);
     let previous;
-    try { previous = rich && Array.isArray(body.previous?.groups) ? validateRichScene(body.previous) : validateScene(body.previous); } catch { previous = { title: '', type: 'flow', nodes: [], edges: [] }; }
+    try { previous = behavioral && Array.isArray(body.previous?.behaviors) ? validateBehaviorScene(body.previous) : rich && Array.isArray(body.previous?.groups) ? validateRichScene(body.previous) : validateScene(body.previous); } catch { previous = { title: '', type: 'flow', nodes: [], edges: [] }; }
     if (rich && !previous.nodes.length) previous.title = '';
     const layout = (rich ? ['auto', ...richLayouts] : ['auto', 'flow', 'architecture', 'mindmap', 'cards']).includes(body.layout) ? body.layout : 'auto';
     const semantic = !connectionCheck && (body.visualProtocol === 1 || rich);
@@ -132,9 +150,9 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
         method: 'POST', signal: AbortSignal.any([request.signal, AbortSignal.timeout(35000)]),
         headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
         body: JSON.stringify(connectionCheck ? { model, store: false, max_output_tokens: 32, input: 'Reply with the single word ready.' } : { model, stream: true, store: false, max_output_tokens: rich ? 4200 : semantic ? 3000 : 2400,
-          instructions: rich ? richGenerationInstructions : semantic ? instructions + semanticInstructions : instructions,
+          instructions: behavioral ? richGenerationInstructions + behaviorInstructions : rich ? richGenerationInstructions : semantic ? instructions + semanticInstructions : instructions,
           input: [{ role: 'user', content: JSON.stringify(visualInput) }],
-          text: { format: { type: 'json_schema', name: semantic ? 'live_visual_decision' : 'live_visual_scene', strict: true, schema: rich ? richDecisionSchema : semantic ? visualDecisionSchema : sceneSchema } }
+          text: { format: { type: 'json_schema', name: semantic ? 'live_visual_decision' : 'live_visual_scene', strict: true, schema: behavioral ? behaviorDecisionSchema : rich ? richDecisionSchema : semantic ? visualDecisionSchema : sceneSchema } }
         })
       });
     } catch (error) { return json({ error: error.name === 'TimeoutError' ? 'The model timed out. Try again.' : 'Could not reach the model. Check the connection and try again.' }, 502); }
