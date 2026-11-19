@@ -13,7 +13,7 @@ export const behaviorSchema = {
   }, required: ['id', 'kind', 'sources', 'targets', 'via', 'state', 'quantity', 'label']
 };
 export const behaviorSceneSchema = {
-  ...richSceneSchema, properties: { ...richSceneSchema.properties, behaviors: { type: 'array', items: behaviorSchema } },
+  ...richSceneSchema, properties: { ...richSceneSchema.properties, behaviors: { type: 'array', description: 'Semantic visual behaviors for the stated meaning: flow for active requests or messages, accumulate for overload, parallel for a worker pool, and wrap for a decorator or scope enclosing a handler. Include wrap for an explicitly described decorator, even in a coding-pattern explanation. Use an empty array only when no behavior applies.', items: behaviorSchema } },
   required: [...richSceneSchema.required, 'behaviors']
 };
 
