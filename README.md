@@ -1,5 +1,7 @@
 # Spoken Canvas
 
+Use the sun/moon button in the header to switch between light and dark. The choice is remembered on this browser; ‘Use device theme’ in the canvas menu restores automatic system appearance. Existing drawings change immediately through the shared SVG/Pixi paint palette, preserving geometry, exact text, semantic hues, camera position and in-flight work. Reviewer PNG pairs use one frozen appearance per task; SVG exports include the selected paper/background. Run `npm run test:theme` for the Chromium regression (fixture provider responses) covering both modes, native drawing pixels, capture/export, persistence and mobile layout.
+
 A private voice-to-visual meeting workspace powered by a streaming OpenAI model. The interface uses a full-window paper canvas, ink diagrams, editorial typography, and a compact voice dock. Transcript, examples, and layout/export tools open on demand. All fonts are bundled locally with their licenses.
 
 Freeform cursors are the default live drawing mode. The main model streams arbitrary bounded vector paths, ellipses, rectangles and literal text, without choosing from the prepared component catalog. The first complete primitive can paint while its parent drawing and the overall response are still open. Drawings are scoped, stable objects in a retained scene; main responses contain only changed/new scopes and explicit removals. The Component library option retains the earlier visual catalog and prepared examples.

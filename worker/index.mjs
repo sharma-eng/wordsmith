@@ -200,6 +200,7 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
       recent_context: body.transcript.slice(Math.max(0, changeStart - 2400), changeStart),
       latest_change: body.transcript.slice(changeStart)
     } : { requested_layout: layout, previous_scene: previous, transcript: body.transcript };
+    visualInput.appearance = { mode: body.appearance === 'dark' ? 'dark' : 'light', color_policy: 'Vector colors are canonical. The renderer adapts ink/surfaces and contrast for this appearance while preserving semantic hues. Judge the actual supplied pixels; do not infer facts from theme colors.' };
     const userContent = quality && (refinementRequest || reviewRequest) ? [
       { type: 'input_text', text: JSON.stringify(visualInput) + '\nCURRENT drawing pixels:' },
       { type: 'input_image', image_url: currentImage.data_url, detail: 'high' },

@@ -2,6 +2,7 @@ import { BehaviorWorld, behaviorPath } from './behaviors.mjs';
 import { ExplanationWorld, chartDomain, transformationPair } from './explanations.mjs';
 import { renderExplanationNode } from './explanation-components.mjs';
 import { rasterizeDrawing, waitForQualityCapture, QualityCaptureError } from './quality-capture.mjs';
+import { currentCanvasTheme, canvasPaintContext, canvasElementContext, canvasChildContext, canvasElementPaint, adaptCanvasColor } from './theme.mjs';
 
 const pixiStyleKeys = ['fill', 'stroke', 'stroke-width', 'fill-opacity', 'stroke-opacity', 'font-family', 'font-size', 'font-weight', 'letter-spacing', 'text-anchor', 'stroke-linecap', 'stroke-linejoin'];
 const pixiNumber = (element, name, fallback = 0) => Number(element.getAttribute(name) ?? fallback);
@@ -10,7 +11,7 @@ const pixiNumber = (element, name, fallback = 0) => Number(element.getAttribute(
 // export. Pixi owns the visible, retained display objects and animation loop.
 export class PixiStage {
   constructor(svg, host, geometry) {
-    this.svg = svg; this.host = host; this.geometry = geometry; this.P = window.PIXI;
+    this.svg = svg; this.host = host; this.geometry = geometry; this.P = window.PIXI; this.theme = currentCanvasTheme();
     this.nodes = new Map(); this.edges = new Map(); this.regions = new Map(); this.marks = new Map(); this.tokens = new Map(); this.wrapLabels = new Map();
     this.world = new BehaviorWorld(); this.explanationWorld = new ExplanationWorld(); this.motionPaused = false; this.ready = false; this.dirty = true; this.age = 0;
     this.preference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -52,10 +53,23 @@ export class PixiStage {
     if (Math.abs(width - this.app.screen.width) > .5 || Math.abs(height - this.app.screen.height) > .5) this.app.renderer.resize(width, height);
   }
   invalidate() { this.dirty = true; if (this.ready && !document.hidden) this.app.ticker.start(); }
-  async captureDrawing(drawing, { signal } = {}) {
+  color(value, role = 'stroke') { return adaptCanvasColor(value, role, this.theme); }
+  setTheme(mode) {
+    if (mode === this.theme) return;
+    this.theme = mode;
+    if (!this.ready) return;
+    // Rebuild only the display tree. Geometry, camera, undo, animation worlds
+    // and the ownership of in-flight drawing/refinement requests stay intact.
+    for (const layer of [this.regionLayer, this.markLayer, this.edgeLayer, this.nodeLayer, this.effectLayer, this.headingLayer, this.explanationLayer]) if (layer) this.clearChildren(layer);
+    this.nodes.clear(); this.edges.clear(); this.regions.clear(); this.marks.clear(); this.tokens.clear(); this.wrapLabels.clear();
+    this.markSignature = this.headingSignature = this.explanationSignature = null;
+    this.effectGraphics = new this.P.Graphics(); this.effectLayer.addChild(this.effectGraphics);
+    this.sync(); this.update(0); this.invalidate();
+  }
+  async captureDrawing(drawing, { signal, theme = this.theme } = {}) {
     await waitForQualityCapture(this.initializing, signal);
     if (!this.ready || !this.P || !this.app?.renderer) throw new QualityCaptureError('Scoped GPU image capture is unavailable.');
-    return rasterizeDrawing({ drawing, PIXI: this.P, renderer: this.app.renderer, convert: element => this.convert(element), signal });
+    return rasterizeDrawing({ drawing, PIXI: this.P, renderer: this.app.renderer, convert: element => this.convert(element, {}, canvasPaintContext(theme)), signal, theme });
   }
   clearChildren(container) { for (const child of container.removeChildren()) child.destroy({ children: true }); }
   transform(element, object) {
@@ -85,14 +99,16 @@ export class PixiStage {
       const last = element.getPointAtLength(end); graphics.lineTo(last.x, last.y);
     }
   }
-  convert(element, inherited = {}) {
+  convert(element, inherited = {}, context = canvasPaintContext(this.theme)) {
     const P = this.P, style = { ...inherited };
     for (const key of pixiStyleKeys) if (element.hasAttribute(key)) style[key] = element.getAttribute(key);
+    context = canvasElementContext(element, context);
+    const paint = canvasElementPaint(element, style, context);
     if (['title', 'defs', 'marker'].includes(element.localName)) return null;
     let object;
     if (element.localName === 'text') {
       const fontSize = Number(style['font-size'] || 16);
-      const textStyle = new P.TextStyle({ fontFamily: (style['font-family'] || 'DM Sans, sans-serif').split(',').map(s => s.trim()), fontSize, fontWeight: style['font-weight'] || '400', fill: style.fill === 'none' ? '#302f2a' : style.fill || '#302f2a', letterSpacing: Number(style['letter-spacing'] || 0), padding: 2 });
+      const textStyle = new P.TextStyle({ fontFamily: (style['font-family'] || 'DM Sans, sans-serif').split(',').map(s => s.trim()), fontSize, fontWeight: style['font-weight'] || '400', fill: paint.fill === 'none' ? adaptCanvasColor('#302f2a', 'text', context.mode, context.background) : paint.fill || adaptCanvasColor('#302f2a', 'text', context.mode, context.background), letterSpacing: Number(style['letter-spacing'] || 0), padding: 2 });
       object = new P.Text({ text: element.textContent || '', style: textStyle, resolution: Math.min(2, window.devicePixelRatio || 1) });
       const metrics = P.CanvasTextMetrics.measureText(element.textContent || '', textStyle);
       object.anchor.x = style['text-anchor'] === 'middle' ? .5 : style['text-anchor'] === 'end' ? 1 : 0;
@@ -100,18 +116,18 @@ export class PixiStage {
       object.alpha = Number(style['fill-opacity'] ?? 1);
     } else if (['rect', 'circle', 'ellipse', 'path'].includes(element.localName)) {
       object = new P.Graphics();
-      if (style.fill !== 'none') { this.shapePath(object, element); object.fill({ color: style.fill || '#000000', alpha: Number(style['fill-opacity'] ?? 1) }); }
+      if (style.fill !== 'none') { this.shapePath(object, element); object.fill({ color: paint.fill || adaptCanvasColor('#000000', 'fill', context.mode, context.background), alpha: Number(style['fill-opacity'] ?? 1) }); }
       if (style.stroke && style.stroke !== 'none') {
         const dashArray = element.getAttribute('stroke-dasharray');
         const pattern = dashArray ? dashArray.split(/[ ,]+/).map(Number).filter(Number.isFinite) : [];
         if (!(pattern[0] === 0 && pattern.slice(1).some(n => n > 0))) {
           if (pattern.length && pattern[0] > 0 && element.getTotalLength) this.dashed(object, element, pattern); else this.shapePath(object, element);
-          object.stroke({ color: style.stroke, width: Number(style['stroke-width'] || 1), alpha: Number(style['stroke-opacity'] ?? 1), cap: style['stroke-linecap'] || 'butt', join: style['stroke-linejoin'] || 'miter' });
+          object.stroke({ color: paint.stroke, width: Number(style['stroke-width'] || 1), alpha: Number(style['stroke-opacity'] ?? 1), cap: style['stroke-linecap'] || 'butt', join: style['stroke-linejoin'] || 'miter' });
         }
       }
     } else if (['g', 'svg'].includes(element.localName)) {
       object = new P.Container();
-      for (const child of element.children) { const converted = this.convert(child, style); if (converted) object.addChild(converted); }
+      for (const child of element.children) { const converted = this.convert(child, style, canvasChildContext(element, child, context)); if (converted) object.addChild(converted); }
     } else return null;
     if (element.hasAttribute('data-measured-value')) object.label = 'measured-bar';
     object.alpha *= pixiNumber(element, 'opacity', 1); this.transform(element, object);
@@ -146,7 +162,7 @@ export class PixiStage {
           const size = model.size || { width: 210, height: 110 };
           if (model.halo.localName === 'circle') record.halo.circle(0, -25, Number(model.halo.getAttribute('r')));
           else record.halo.roundRect(-size.width / 2 - 11, -size.height / 2 - 11, size.width + 22, size.height + 22, 16);
-          record.halo.fill({ color: '#cb4b31', alpha: .045 }).stroke({ color: '#cb4b31', alpha: .28, width: .9 });
+          record.halo.fill({ color: this.color('#cb4b31'), alpha: .045 }).stroke({ color: this.color('#cb4b31'), alpha: .28, width: .9 });
         }
       }
       this.syncDecorations(); this.syncEdges();
@@ -203,35 +219,35 @@ export class PixiStage {
       if (item.kind === 'journey') {
         const amount = moving ? elapsed / 2.6 % Math.max(1, points.length) : 0, index = Math.min(points.length - 1, Math.floor(amount)), next = Math.min(points.length - 1, index + 1), blend = amount - index;
         const a = points[index], b = points[next], x = a.x + (b.x - a.x) * blend, y = a.y + (b.y - a.y) * blend - 109;
-        g.circle(x, y, 17).fill('#f7f5f0').stroke({ color: '#628276', width: 1.3 });
-        g.circle(x, y - 4, 4).fill('#628276'); g.moveTo(x - 7, y + 9).quadraticCurveTo(x - 7, y + 1, x, y + 1).quadraticCurveTo(x + 7, y + 1, x + 7, y + 9).stroke({ color: '#628276', width: 2 });
+        g.circle(x, y, 17).fill(this.color('#f7f5f0', 'fill')).stroke({ color: this.color('#628276'), width: 1.3 });
+        g.circle(x, y - 4, 4).fill(this.color('#628276', 'fill')); g.moveTo(x - 7, y + 9).quadraticCurveTo(x - 7, y + 1, x, y + 1).quadraticCurveTo(x + 7, y + 1, x + 7, y + 9).stroke({ color: this.color('#628276'), width: 2 });
       }
       if (item.kind === 'cause') {
         const edges = scene.edges.filter(e => item.node_ids.includes(e.from) && item.node_ids.includes(e.to));
         if (edges.length) {
           const phase = moving ? elapsed / 2 % edges.length : 0, edge = edges[Math.floor(phase)], progress = phase % 1;
           const p = this.routePoint([edge.from, edge.to], progress), target = this.geometry.nodes.get(edge.to)?.point;
-          g.circle(p.x, p.y, 5).fill('#cb7952');
-          if (target) g.circle(target.x, target.y - 25, 69 + progress * 22).stroke({ color: '#c17b57', width: 1.8, alpha: moving ? .55 * (1 - progress) : .35 });
+          g.circle(p.x, p.y, 5).fill(this.color('#cb7952', 'fill'));
+          if (target) g.circle(target.x, target.y - 25, 69 + progress * 22).stroke({ color: this.color('#c17b57'), width: 1.8, alpha: moving ? .55 * (1 - progress) : .35 });
         }
       }
       if (item.kind === 'concept') {
         const node = models.find(m => this.geometry.focusIds.includes(m.node.id)) || models[0], p = node.point, radius = node.node.emphasis === 'hero' ? 86 : 67;
-        g.circle(p.x, p.y - 25, radius + (moving ? 3 * Math.sin(elapsed * 1.4) : 0)).stroke({ color: '#8baf99', width: 1, alpha: .45 });
+        g.circle(p.x, p.y - 25, radius + (moving ? 3 * Math.sin(elapsed * 1.4) : 0)).stroke({ color: this.color('#8baf99'), width: 1, alpha: .45 });
       }
       if (item.kind === 'timeline') {
         const id = this.geometry.focusIds.find(id => item.node_ids.includes(id)) || item.node_ids[0], mark = this.geometry.marks.get('stop-' + id)?.point;
-        if (mark) g.circle(mark.x, mark.y, 12 + (moving ? Math.sin(elapsed * 1.6) * 3 : 0)).stroke({ color: '#cb7952', width: 1.8, alpha: .55 });
+        if (mark) g.circle(mark.x, mark.y, 12 + (moving ? Math.sin(elapsed * 1.6) * 3 : 0)).stroke({ color: this.color('#cb7952'), width: 1.8, alpha: .55 });
       }
       if (item.kind === 'funnel' && points.length > 1) {
         const phase = moving ? elapsed / 2.2 % (points.length - 1) : 0, index = Math.floor(phase), a = points[index], b = points[index + 1], t = phase % 1;
-        g.circle(a.x, a.y + 76 + Math.max(0, b.y - a.y - 152) * t, 4).fill('#71987d');
+        g.circle(a.x, a.y + 76 + Math.max(0, b.y - a.y - 152) * t, 4).fill(this.color('#71987d', 'fill'));
       }
       if (item.kind === 'transform') {
         const edge = transformationPair(scene, item.node_ids);
         if (edge) {
           const a = this.geometry.nodes.get(edge.from)?.point, b = this.geometry.nodes.get(edge.to)?.point, t = reduced ? 1 : Math.min(1, elapsed / 2.6), eased = t * t * (3 - 2 * t);
-          if (a && b) g.roundRect(a.x + (b.x - a.x) * eased - 137, a.y + (b.y - a.y) * eased - 63, 274, 126, 8).stroke({ color: '#709c83', width: 2, alpha: .75 });
+          if (a && b) g.roundRect(a.x + (b.x - a.x) * eased - 137, a.y + (b.y - a.y) * eased - 63, 274, 126, 8).stroke({ color: this.color('#709c83'), width: 2, alpha: .75 });
         }
       }
       if (item.kind === 'chart') {
@@ -295,7 +311,7 @@ export class PixiStage {
       const model = this.geometry.nodes.get(pile.descriptor.targets[0]); if (!model || pile.descriptor.state === 'proposed') continue;
       const size = model.size || { width: 210, height: 110 };
       buffers.push({ id: pile.descriptor.id, target: pile.descriptor.targets[0], ...model.point, size, congested: pile.descriptor.state === 'congested', label: pile.descriptor.label });
-      pile.backlog.forEach((token, index) => tokens.push({ id: token.id, x: model.point.x - Math.min(7, pile.backlog.length - 1) * 7 + index % 8 * 14, y: model.point.y + size.height / 2 + 17 + Math.floor(index / 8) * 12, color: '#cb6545', alpha: 1 }));
+      pile.backlog.forEach((token, index) => tokens.push({ id: token.id, x: model.point.x - Math.min(7, pile.backlog.length - 1) * 7 + index % 8 * 14, y: model.point.y + size.height / 2 + 17 + Math.floor(index / 8) * 12, color: this.color('#cb6545'), alpha: 1 }));
     }
     for (const flow of this.world.flows.values()) {
       const d = flow.descriptor, settings = this.world.settings(flow), buffer = this.geometry.nodes.get(settings.buffer);
@@ -303,7 +319,7 @@ export class PixiStage {
       if (settings.buffered) buffers.push({ id: d.id, target: settings.buffer, x: buffer.point.x, y: buffer.point.y, size: buffer.size || { width: 210, height: 110 }, congested: settings.state === 'congested', label: this.world.scene.behaviors.find(b => b.kind === 'accumulate' && b.targets.includes(settings.buffer))?.label || '' });
       for (const token of flow.incoming) {
         const path = behaviorPath(scene, token.source || d.sources[0], settings.buffered ? settings.buffer : token.target || d.targets[0]);
-        tokens.push({ id: token.id, ...this.routePoint(path, token.progress), color: '#6385aa', alpha: 1 });
+        tokens.push({ id: token.id, ...this.routePoint(path, token.progress), color: this.color('#6385aa'), alpha: 1 });
       }
       flow.backlog.forEach((token, index) => tokens.push({ id: token.id, x: buffer.point.x - Math.min(7, flow.backlog.length - 1) * 7 + index % 8 * 14, y: buffer.point.y + (buffer.size?.height || 110) / 2 + 17 + Math.floor(index / 8) * 12, color: settings.state === 'congested' ? '#cb6545' : '#63917e', alpha: 1 }));
       for (const token of flow.outgoing) {
@@ -313,13 +329,13 @@ export class PixiStage {
           const row = pool.rows[token.lane % pool.rows.length], amount = (token.progress - .75) * 4;
           point = { x: point.x + (row.x + 12 - point.x) * amount, y: point.y + (row.y + row.height / 2 - point.y) * amount };
         }
-        tokens.push({ id: token.id, ...point, color: '#3c8b74', alpha: Math.min(1, (1 - token.progress) * 5) });
+        tokens.push({ id: token.id, ...point, color: this.color('#3c8b74'), alpha: Math.min(1, (1 - token.progress) * 5) });
       }
     }
     return { pools, tokens, buffers, wraps };
   }
   nativeText(content, x, y, size = 11, color = '#5a736b') {
-    return new this.P.Text({ text: content, x, y, style: { fontFamily: ['DM Sans', 'sans-serif'], fontSize: size, fill: color } });
+    return new this.P.Text({ text: content, x, y, style: { fontFamily: ['DM Sans', 'sans-serif'], fontSize: size, fill: this.color(color, 'text') } });
   }
   drawEffects(plan) {
     const P = this.P, g = this.effectGraphics; g.clear();
@@ -330,12 +346,12 @@ export class PixiStage {
         this.clearChildren(record.pool); record.poolSignature = signature;
         if (pool) {
           const shape = new P.Graphics();
-          shape.roundRect(-pool.width / 2, -pool.height / 2, pool.width, pool.height, 10).fill('#f3f8f2').stroke({ color: '#b4cfc0', width: 1 });
+          shape.roundRect(-pool.width / 2, -pool.height / 2, pool.width, pool.height, 10).fill(this.color('#f3f8f2', 'surface')).stroke({ color: this.color('#b4cfc0'), width: 1 });
           record.pool.addChild(shape, this.nativeText(pool.label, -pool.width / 2 + 15, -pool.height / 2 + 10, 12));
           pool.rows.forEach(row => {
             const x = row.x - pool.x, y = row.y - pool.y;
-            shape.roundRect(x, y, row.width, row.height, 5).fill({ color: '#d8e9df', alpha: pool.state === 'proposed' ? .5 : .9 });
-            shape.circle(x + 11, y + row.height / 2, 3).fill('#4d8b72');
+            shape.roundRect(x, y, row.width, row.height, 5).fill({ color: this.color('#d8e9df', 'surface'), alpha: pool.state === 'proposed' ? .5 : .9 });
+            shape.circle(x + 11, y + row.height / 2, 3).fill(this.color('#4d8b72', 'fill'));
             record.pool.addChild(this.nativeText(row.label, x + 23, y + Math.max(2, (row.height - 12) / 2), 11));
           });
         }
@@ -343,18 +359,18 @@ export class PixiStage {
     }
     for (const pool of plan.pools) {
       const port = { x: pool.x - pool.width / 2 - 14, y: pool.y };
-      for (const row of pool.rows) g.moveTo(port.x, port.y).bezierCurveTo(port.x + 16, port.y, row.x - 12, row.y + row.height / 2, row.x + 4, row.y + row.height / 2).stroke({ color: '#659a84', width: 1.25, alpha: pool.state === 'proposed' ? .35 : .8 });
+      for (const row of pool.rows) g.moveTo(port.x, port.y).bezierCurveTo(port.x + 16, port.y, row.x - 12, row.y + row.height / 2, row.x + 4, row.y + row.height / 2).stroke({ color: this.color('#659a84'), width: 1.25, alpha: pool.state === 'proposed' ? .35 : .8 });
     }
-    for (const buffer of plan.buffers) if (buffer.congested) g.roundRect(buffer.x - buffer.size.width / 2 - 7, buffer.y - buffer.size.height / 2 - 7, buffer.size.width + 14, buffer.size.height + 14, 14).stroke({ color: '#ce6f50', alpha: this.preference?.matches ? .5 : .25 + (Math.sin(this.world.time * 2) + 1) * .15, width: 2 });
+    for (const buffer of plan.buffers) if (buffer.congested) g.roundRect(buffer.x - buffer.size.width / 2 - 7, buffer.y - buffer.size.height / 2 - 7, buffer.size.width + 14, buffer.size.height + 14, 14).stroke({ color: this.color('#ce6f50'), alpha: this.preference?.matches ? .5 : .25 + (Math.sin(this.world.time * 2) + 1) * .15, width: 2 });
     for (const wrap of plan.wraps) {
-      g.roundRect(wrap.x, wrap.y, wrap.width, wrap.height, 14).stroke({ color: '#6b8aa6', alpha: .7, width: 1.6 });
+      g.roundRect(wrap.x, wrap.y, wrap.width, wrap.height, 14).stroke({ color: this.color('#6b8aa6'), alpha: .7, width: 1.6 });
       const p = this.preference?.matches || ['paused', 'proposed'].includes(wrap.state) ? 0 : (this.world.time * .12) % 1, perimeter = 2 * (wrap.width + wrap.height), distance = p * perimeter;
       let x = wrap.x, y = wrap.y;
       if (distance < wrap.width) x += distance;
       else if (distance < wrap.width + wrap.height) { x += wrap.width; y += distance - wrap.width; }
       else if (distance < 2 * wrap.width + wrap.height) { x += 2 * wrap.width + wrap.height - distance; y += wrap.height; }
       else y += perimeter - distance;
-      g.circle(x, y, 3).fill('#5f85ac');
+      g.circle(x, y, 3).fill(this.color('#5f85ac', 'fill'));
     }
     const wrapIds = new Set(plan.wraps.map(w => w.id));
     for (const [id, label] of this.wrapLabels) if (!wrapIds.has(id)) { label.destroy(); this.wrapLabels.delete(id); }
@@ -367,9 +383,9 @@ export class PixiStage {
     for (const [id, token] of this.tokens) if (!tokenIds.has(id)) { token.destroy(); this.tokens.delete(id); }
     for (const token of plan.tokens) {
       let object = this.tokens.get(token.id);
-      if (!object) { object = new P.Graphics(); object.roundRect(-5, -3, 10, 6, 2).fill('#ffffff'); object.position.set(token.x, token.y); this.tokens.set(token.id, object); this.effectLayer.addChild(object); }
+      if (!object) { object = new P.Graphics(); object.roundRect(-5, -3, 10, 6, 2).fill(this.color('#ffffff', 'fill')); object.position.set(token.x, token.y); this.tokens.set(token.id, object); this.effectLayer.addChild(object); }
       const blend = this.preference?.matches ? 1 : .28;
-      object.x += (token.x - object.x) * blend; object.y += (token.y - object.y) * blend; object.tint = token.color; object.alpha = token.alpha;
+      object.x += (token.x - object.x) * blend; object.y += (token.y - object.y) * blend; object.tint = this.color(token.color, 'fill'); object.alpha = token.alpha;
     }
   }
   update(seconds) {
@@ -400,7 +416,7 @@ export class PixiStage {
           record.line.stroke({ color: focused ? '#cb6545' : '#a3aa9f', width: 1.3 });
           if (progress === 1 && length > 2) {
             const p = path.getPointAtLength(length), before = path.getPointAtLength(length - 2), angle = Math.atan2(p.y - before.y, p.x - before.x), c = Math.cos(angle), s = Math.sin(angle);
-            record.arrow.moveTo(p.x, p.y).lineTo(p.x - 8 * c + 3 * s, p.y - 8 * s - 3 * c).lineTo(p.x - 8 * c - 3 * s, p.y - 8 * s + 3 * c).closePath().fill('#929b8c');
+            record.arrow.moveTo(p.x, p.y).lineTo(p.x - 8 * c + 3 * s, p.y - 8 * s - 3 * c).lineTo(p.x - 8 * c - 3 * s, p.y - 8 * s + 3 * c).closePath().fill(this.color('#929b8c', 'fill'));
           }
         }
         if (progress < 1) entering = true;

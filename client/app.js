@@ -15,9 +15,11 @@ import { RefinementEngine } from './refinement-engine.mjs';
 import { CursorOverlay, drawingCursorPoint } from './cursor-overlay.mjs';
 import { completeObjects } from './scene.mjs';
 import { runVisualRefinement, visualFindingKinds } from './visual-quality.mjs';
+import { currentCanvasTheme, installCanvasTheme, themeCanvasSVG, canvasTheme } from './theme.mjs';
 
 const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
 const empty = () => ({ title: 'Untitled thought', type: 'flow', nodes: [], edges: [] });
+let activeTheme = currentCanvasTheme();
 let scene = empty(), committed = empty(), layout = 'auto', history = [], sessionKey = '', serverReady = false, connectionSource = 'none', model = 'gpt-4.1-mini';
 let demoTimer = null, storyTimer = null, storyIndex = 0, listening = false, muted = false, acceptingSpeech = false, recognition, speechBase = '', speechActive = false, restarting = null, restartOnEnd = false;
 let modelError = false, connectionBusy = false, connectionAttempt = 0, connectionController = null, connectionFocus = null;
@@ -124,7 +126,8 @@ function stopFollowing() {
 const canvas = new CanvasRenderer($('visual'), size => { fitted = size; view(); });
 pixiStage = new PixiStage($('visual'), $('canvas'), canvas);
 cursorOverlay = new CursorOverlay($('cursor-overlay'), $('canvas'), camera);
-canvas.onDraw = () => pixiStage.sync();
+canvas.onDraw = () => { themeCanvasSVG(canvas.svg, activeTheme); pixiStage.sync(); };
+installCanvasTheme({ onChange(mode) { activeTheme = mode; themeCanvasSVG(canvas.svg, mode); pixiStage.setTheme(mode); cursorOverlay.theme = mode; cursorOverlay.draw(); } });
 function render(next, { remember = false, focusIds = [], partial = false } = {}) {
   if (remember && !sameScene(next, committed)) { history.push(committed); history = history.slice(-30); committed = next; }
   const unchanged = sameScene(next, scene);
@@ -242,7 +245,7 @@ async function generateScene(transcript, signal, onPartial) {
     return { action: 'hold' };
   }
   const response = await fetch('/api/scene', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-    transcript, previous: prior, layout: requestedLayout, sessionKey, model,
+    transcript, previous: prior, layout: requestedLayout, sessionKey, model, appearance: activeTheme,
     visualProtocol: freeformMode ? 6 : 4, changeStart: change?.start ?? transcript.length, changeType: layoutChanged ? 'presentation' : change.type
   }) });
   if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.error || 'Could not connect to the model. Try again.'); }
@@ -283,9 +286,12 @@ async function qualityRequest(path, payload, signal) {
 }
 async function generateRefinement(task) {
   const { scope, scope_id, base_version, transcript, context, signal, pass, feedback } = task;
-  const common = { scope, scope_id, base_version, transcript: transcript || scope.description || scope.label, context, pass, feedback };
+  // Freeze the appearance of both reviewer images even if the user toggles
+  // while a model request is in flight. This never cancels paid model work.
+  const appearance = activeTheme;
+  const common = { scope, scope_id, base_version, transcript: transcript || scope.description || scope.label, context, pass, feedback, appearance };
   return runVisualRefinement(task, {
-    capture: (drawing, options) => pixiStage.captureDrawing(drawing, options),
+    capture: (drawing, options) => pixiStage.captureDrawing(drawing, { ...options, theme: appearance }),
     repair: ({ current_image }) => qualityRequest('/api/refine', { ...common, current_image, model: visualModels.refine }, signal),
     review: ({ candidate_scope, current_image, candidate_image, changed }) => qualityRequest('/api/review', { ...common, candidate_scope, current_image, candidate_image, changed, model: visualModels.review }, signal),
     onReview: review => displayVisualReview(review, task)
@@ -525,6 +531,9 @@ $('export').onclick = () => {
   const svg = $('visual').cloneNode(true); svg.setAttribute('xmlns', NS);
   svg.setAttribute('viewBox', `0 0 ${fitted.width} ${fitted.height}`); svg.setAttribute('width', fitted.width); svg.setAttribute('height', fitted.height);
   if (scene.behaviors?.length) pixiStage.exportOverlay(svg);
+  themeCanvasSVG(svg, activeTheme);
+  const background = svgEl('rect', { x: 0, y: 0, width: fitted.width, height: fitted.height, fill: canvasTheme(activeTheme).background });
+  svg.insertBefore(background, svg.firstChild);
   const data = new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }), url = URL.createObjectURL(data), anchor = document.createElement('a');
   anchor.href = url; anchor.download = 'spoken-canvas.svg'; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };

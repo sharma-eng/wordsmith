@@ -1,4 +1,5 @@
 import { validateFreeformDrawing, renderFreeformDrawing } from './freeform.mjs';
+import { canvasTheme, currentCanvasTheme } from './theme.mjs';
 
 // Captures contain only a newly rendered semantic scope. Never use the live
 // canvas, stage, camera, DOM screenshot, microphone controls or credential UI.
@@ -76,22 +77,23 @@ function qualityCaptureTextResolution(root, PIXI, resolution) {
 // Private Graphics contexts and TextStyles are owned, but their fill/font
 // textures can be shared: Text.unload releases managed text references. Never
 // force texture/source destruction on display-tree teardown.
-export async function rasterizeDrawing({ drawing: value, PIXI, renderer, convert, signal }) {
+export async function rasterizeDrawing({ drawing: value, PIXI, renderer, convert, signal, theme = currentCanvasTheme() }) {
   qualityCaptureCheckSignal(signal);
   if (!PIXI?.Container || !PIXI?.Graphics || !PIXI?.Rectangle || typeof renderer?.generateTexture !== 'function' || typeof renderer?.extract?.base64 !== 'function' || typeof convert !== 'function' || renderer.destroyed || renderer.context?.isLost || renderer.type === 4) throw new QualityCaptureError('Scoped GPU image capture is unavailable.');
   const frame = qualityCaptureFrame(value);
+  const background = canvasTheme(theme).background;
   await qualityCaptureFonts(frame.drawing, signal);
   qualityCaptureCheckSignal(signal);
   let target = null, texture = null;
   try {
     target = new PIXI.Container();
     const paper = new PIXI.Graphics(); target.addChild(paper);
-    paper.rect(frame.x, frame.y, frame.logicalWidth, frame.logicalHeight).fill('#f7f5f0');
+    paper.rect(frame.x, frame.y, frame.logicalWidth, frame.logicalHeight).fill(background);
     const converted = convert(renderFreeformDrawing(frame.drawing));
     if (!converted || converted.parent) throw new QualityCaptureError('Scoped capture requires an independent offstage drawing.');
     target.addChild(converted); qualityCaptureTextResolution(converted, PIXI, frame.resolution);
     qualityCaptureCheckSignal(signal);
-    texture = renderer.generateTexture({ target, frame: new PIXI.Rectangle(frame.x, frame.y, frame.logicalWidth, frame.logicalHeight), resolution: frame.resolution, clearColor: '#f7f5f0', antialias: true });
+    texture = renderer.generateTexture({ target, frame: new PIXI.Rectangle(frame.x, frame.y, frame.logicalWidth, frame.logicalHeight), resolution: frame.resolution, clearColor: background, antialias: true });
     if (!texture || typeof texture.destroy !== 'function') throw new QualityCaptureError('The GPU renderer did not create a scoped texture.');
     qualityCaptureCheckSignal(signal);
     const data = await waitForQualityCapture(renderer.extract.base64({ target: texture, format: 'png', quality: 1 }), signal);
