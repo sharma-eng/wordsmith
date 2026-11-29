@@ -23,15 +23,12 @@ const painterLabels = {
   budget: 'Limit reached',
   error: 'Needs attention',
 };
-const panelText = (id, value) => {
-  const el = document.getElementById(id);
-  if (el && el.textContent !== value) el.textContent = value;
-};
-
 // Status comes from the request/coordinator events, never invented reasoning,
 // percentages or timer-driven phase changes. Timers display elapsed time only.
-export class SessionPanel {
-  constructor({ now = () => Date.now() } = {}) {
+export class SessionStatus {
+  /** @param {{ now?: () => number, onChange?: (view: import("./ui/types.ts").SessionView) => void }} options */
+  constructor({ now = () => Date.now(), onChange = () => {} } = {}) {
+    this.onChange = onChange;
     this.now = now;
     this.rows = new Map(
       ['main', 'refine-1', 'refine-2'].map((id) => [
@@ -60,16 +57,6 @@ export class SessionPanel {
     this.sample = sample;
     this.connected = !!connected;
     if (this.filteredInput !== this.input) this.filteredInput = null;
-    this.renderInput();
-  }
-  sent(text) {
-    this.lastSent = text;
-    this.filteredInput = null;
-    this.sentCount++;
-    panelText('last-sent-transcript', text);
-    panelText('last-sent-count', String(this.sentCount));
-    const disclosure = document.getElementById('last-sent-details');
-    if (disclosure) disclosure.hidden = false;
     this.renderInput();
   }
   filtered(text) {
@@ -197,65 +184,67 @@ export class SessionPanel {
     row.detail = detail;
     this.render();
   }
+  sent(text) {
+    this.lastSent = text;
+    this.filteredInput = null;
+    this.sentCount++;
+    this.renderInput();
+  }
+  getDeliveryLabel() {
+    if (!this.input.trim()) return 'Waiting for words';
+    if (this.sample) return 'Example · not sent';
+    if (this.rows.get('main').stage === 'error') return 'Needs attention';
+    if (!this.connected) return 'Not sent · model needed';
+    if (this.filteredInput === this.input) return 'Filler skipped';
+    if (this.input.trim() === this.lastSent.trim()) return 'Sent';
+    return 'Queued to send';
+  }
+  snapshot() {
+    const painters = [...this.rows].map(([id, row]) => {
+      const isBusy = painterBusy.has(row.stage);
+      const elapsed = isBusy && row.started !== null ? this.now() - row.started : row.elapsed;
+      return {
+        id,
+        stage: row.stage,
+        label: painterLabels[row.stage] || 'Ready',
+        detail: row.detail,
+        elapsedSeconds: Math.floor(elapsed / 1000),
+        isBusy,
+      };
+    });
+    const working = painters.filter((painter) => painter.isBusy).length;
+    let activity = 'Ready';
+    if (working) activity = working + ' working';
+    else if (painters.some((painter) => painter.stage === 'error')) activity = 'Needs attention';
+    else if (painters.some((painter) => painter.stage === 'queued')) activity = 'Queued';
+    let microphone = 'Mic off';
+    if (this.muted) microphone = 'Muted';
+    else if (this.listening) microphone = 'Listening';
+    else if (this.recording) microphone = 'Recording voice';
+    return {
+      delivery: this.getDeliveryLabel(),
+      microphone,
+      wordCount: this.input.trim() ? this.input.trim().split(/\s+/).length : 0,
+      lastSentTranscript: this.lastSent,
+      sentCount: this.sentCount,
+      activity,
+      painters,
+    };
+  }
   renderInput() {
-    let state = !this.input.trim()
-      ? 'Waiting for words'
-      : this.sample
-        ? 'Example · not sent'
-        : this.rows.get('main').stage === 'error'
-          ? 'Needs attention'
-          : !this.connected
-            ? 'Not sent · model needed'
-            : this.filteredInput === this.input
-              ? 'Filler skipped'
-              : this.input.trim() === this.lastSent.trim()
-                ? 'Sent'
-                : 'Queued to send';
-    panelText('transcript-delivery', state);
-    panelText(
-      'transcript-source',
-      this.muted
-        ? 'Muted'
-        : this.listening
-          ? 'Listening'
-          : this.recording
-            ? 'Recording voice'
-            : 'Mic off',
-    );
-    panelText(
-      'transcript-word-count',
-      this.input.trim() ? `${this.input.trim().split(/\s+/).length} words` : '',
-    );
+    this.onChange(this.snapshot());
   }
   render() {
-    let active = 0;
-    for (const [id, row] of this.rows) {
-      const busy = painterBusy.has(row.stage);
-      if (busy) active++;
-      const el = document.getElementById('painter-' + id);
-      el?.setAttribute('data-stage', row.stage);
-      el?.setAttribute('aria-busy', String(busy));
-      panelText('painter-' + id + '-state', painterLabels[row.stage] || 'Ready');
-      panelText('painter-' + id + '-detail', row.detail);
-      document.getElementById('painter-' + id + '-detail')?.setAttribute('title', row.detail);
-      const elapsed = busy && row.started !== null ? this.now() - row.started : row.elapsed;
-      panelText('painter-' + id + '-time', elapsed >= 1000 ? Math.floor(elapsed / 1000) + 's' : '');
-    }
-    const stages = [...this.rows.values()].map((row) => row.stage);
-    panelText(
-      'painters-active',
-      active
-        ? `${active} working`
-        : stages.includes('error')
-          ? 'Needs attention'
-          : stages.includes('queued')
-            ? 'Queued'
-            : 'Ready',
-    );
-    if (active && this.timer === null && typeof window.setInterval === 'function')
+    const active = [...this.rows.values()].some((painter) => painterBusy.has(painter.stage));
+    if (
+      active &&
+      this.timer === null &&
+      typeof window !== 'undefined' &&
+      typeof window.setInterval === 'function'
+    )
       this.timer = window.setInterval(() => this.render(), 1000);
     else if (!active && this.timer !== null) {
-      window.clearInterval(this.timer);
+      clearInterval(this.timer);
       this.timer = null;
     }
     this.renderInput();
@@ -274,13 +263,10 @@ export class SessionPanel {
     this.filteredInput = null;
     this.sample = false;
     this.sentCount = 0;
-    panelText('last-sent-transcript', '');
-    panelText('last-sent-count', '');
-    const disclosure = document.getElementById('last-sent-details');
-    if (disclosure) {
-      disclosure.hidden = true;
-      disclosure.open = false;
-    }
     this.render();
+  }
+  dispose() {
+    if (this.timer !== null) clearInterval(this.timer);
+    this.timer = null;
   }
 }

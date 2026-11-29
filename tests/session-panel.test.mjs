@@ -1,68 +1,55 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SessionPanel } from '../client/session-panel.mjs';
+import { SessionStatus } from '../client/session-status.mjs';
 
-function panelFixture(t) {
-  const old = { document: globalThis.document, window: globalThis.window },
-    elements = new Map();
-  let clock = 1000;
-  globalThis.document = {
-    getElementById(id) {
-      if (!elements.has(id))
-        elements.set(id, {
-          textContent: '',
-          hidden: false,
-          attrs: {},
-          setAttribute(k, v) {
-            this.attrs[k] = v;
-          },
-        });
-      return elements.get(id);
-    },
-  };
-  globalThis.window = {};
-  t.after(() => Object.assign(globalThis, old));
+function createSession(t) {
+  let currentTime = 1000;
+  const panel = new SessionStatus({ now: () => currentTime });
+  t.after(() => panel.dispose());
   return {
-    panel: new SessionPanel({ now: () => clock }),
-    get: (id) => elements.get(id),
-    advance: (ms) => {
-      clock += ms;
+    panel,
+    advance: (milliseconds) => {
+      currentTime += milliseconds;
     },
   };
 }
-test('the panel distinguishes unsent, sent, queued, filtered and prepared-example words', (t) => {
-  const { panel, get } = panelFixture(t);
+
+test('session state distinguishes unsent, sent, queued, filtered and prepared-example words', (t) => {
+  const { panel } = createSession(t);
   panel.transcript('Draw a boat.');
-  assert.match(get('transcript-delivery').textContent, /Not sent/);
+  assert.match(panel.snapshot().delivery, /Not sent/);
   panel.transcript('Draw a boat.', { connected: true });
-  assert.match(get('transcript-delivery').textContent, /Queued/);
+  assert.match(panel.snapshot().delivery, /Queued/);
   panel.main('generating');
   panel.sent('Draw a boat.');
-  assert.equal(get('transcript-delivery').textContent, 'Sent');
-  assert.equal(get('last-sent-transcript').textContent, 'Draw a boat.');
+  assert.equal(panel.snapshot().delivery, 'Sent');
+  assert.equal(panel.snapshot().lastSentTranscript, 'Draw a boat.');
+  assert.equal(panel.snapshot().wordCount, 3);
   panel.main('drawing', { label: 'Boat' });
   panel.transcript('Draw a boat. Add a river.', { connected: true });
   panel.main('queued');
-  assert.equal(get('painter-main-state').textContent, 'Drawing');
-  assert.equal(get('last-sent-transcript').textContent, 'Draw a boat.');
-  assert.match(get('transcript-delivery').textContent, /Queued/);
+  assert.equal(panel.snapshot().painters[0].label, 'Drawing');
+  assert.match(panel.snapshot().delivery, /Queued/);
   panel.filtered('Draw a boat. Add a river.');
-  assert.equal(get('transcript-delivery').textContent, 'Filler skipped');
+  assert.equal(panel.snapshot().delivery, 'Filler skipped');
   panel.transcript('Prepared workflow', { sample: true });
-  assert.equal(get('transcript-delivery').textContent, 'Example · not sent');
+  assert.equal(panel.snapshot().delivery, 'Example · not sent');
   panel.microphone(false, true);
-  assert.equal(get('transcript-source').textContent, 'Muted');
+  assert.equal(panel.snapshot().microphone, 'Muted');
+  panel.microphone(false, false, true);
+  assert.equal(panel.snapshot().microphone, 'Recording voice');
 });
-test('three real activity streams, review results and pauses keep independent visible states', (t) => {
-  const { panel, get, advance } = panelFixture(t),
-    snapshot = {
-      scopes: [
-        { id: 'boat', finished: false, workerId: 'refine-1' },
-        { id: 'river', finished: false, workerId: 'refine-2' },
-      ],
-      paused: false,
-      cancelled: false,
-    };
+
+test('three real painter streams, review outcomes and pauses retain independent state', (t) => {
+  const { panel, advance } = createSession(t);
+  const snapshot = {
+    scopes: [
+      { id: 'boat', finished: false, workerId: 'refine-1' },
+      { id: 'river', finished: false, workerId: 'refine-2' },
+    ],
+    paused: false,
+    cancelled: false,
+  };
   panel.main('generating');
   panel.background({ id: 'refine-1', scopeId: 'boat', label: 'Boat', state: 'working' }, snapshot);
   panel.background(
@@ -73,23 +60,44 @@ test('three real activity streams, review results and pauses keep independent vi
     { id: 'refine-2', scopeId: 'river', label: 'River', state: 'repairing' },
     snapshot,
   );
-  assert.equal(get('painters-active').textContent, '3 working');
-  assert.equal(get('painter-refine-1-state').textContent, 'Checking');
-  assert.equal(get('painter-refine-2-detail').textContent, 'River');
+  assert.equal(panel.snapshot().activity, '3 working');
+  assert.equal(panel.snapshot().painters[1].label, 'Checking');
+  assert.equal(panel.snapshot().painters[2].detail, 'River');
   advance(4000);
   panel.background(
     { id: 'refine-2', state: 'cancelled', reason: 'paused', elapsedMs: 4000 },
     { ...snapshot, paused: true },
   );
-  assert.equal(get('painter-refine-2-state').textContent, 'Paused');
-  assert.equal(get('painter-refine-2-time').textContent, '4s');
-  panel.review('refine-1', { verdict: 'accept', changed: false });
-  panel.background({ id: 'refine-1', state: 'done', scopeId: 'boat', elapsedMs: 4000 }, snapshot);
-  assert.equal(get('painter-refine-1-detail').textContent, 'Drawing checked; kept as is');
+  assert.equal(panel.snapshot().painters[2].label, 'Paused');
+  assert.equal(panel.snapshot().painters[2].elapsedSeconds, 4);
+  advance(4000);
+  assert.equal(panel.snapshot().painters[2].elapsedSeconds, 4, 'Paused time does not keep growing');
+  panel.review('refine-1', { verdict: 'accept', changed: true });
+  panel.background({ id: 'refine-1', state: 'done' }, snapshot);
+  assert.equal(panel.snapshot().painters[1].detail, 'Drawing refined and checked');
+});
+
+test('failures and finite refinement limits remain visible until reset', (t) => {
+  const { panel } = createSession(t);
+  panel.transcript('A lighthouse.', { connected: true });
+  panel.sent('A lighthouse.');
+  panel.main('generating');
   panel.main('error', { error: 'Connection interrupted' });
-  assert.equal(get('painter-main-state').textContent, 'Needs attention');
+  assert.equal(panel.snapshot().activity, 'Needs attention');
+  assert.equal(panel.snapshot().delivery, 'Needs attention');
+  assert.equal(panel.snapshot().painters[0].isBusy, false);
+  assert.equal(panel.snapshot().painters[0].detail, 'Connection interrupted');
+  panel.background(
+    { id: 'refine-1', scopeId: 'boat', state: 'done', retry: true },
+    { scopes: [{ id: 'boat', finished: true }] },
+  );
+  assert.equal(panel.snapshot().painters[1].label, 'Limit reached');
   panel.reset();
-  assert.equal(get('painters-active').textContent, 'Ready');
-  assert.equal(get('last-sent-details').hidden, true);
-  assert.equal(get('painter-main').attrs['aria-busy'], 'false');
+  assert.equal(panel.snapshot().activity, 'Ready');
+  assert.equal(panel.snapshot().lastSentTranscript, '');
+  assert.equal(panel.snapshot().sentCount, 0);
+  assert.equal(
+    panel.snapshot().painters.every((painter) => !painter.isBusy),
+    true,
+  );
 });

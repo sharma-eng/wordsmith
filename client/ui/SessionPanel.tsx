@@ -1,0 +1,320 @@
+import { useEffect, useRef, useState } from 'react';
+import { recordingClock } from '../session-recorder.mjs';
+import type { ControlProps } from './CanvasControls.tsx';
+import type { CanvasActions, RecordingView, SessionView } from './types.ts';
+import { Icon } from './components.tsx';
+
+function TranscriptPanel({
+  transcript,
+  session,
+  actions,
+}: {
+  transcript: string;
+  session: SessionView;
+  actions?: CanvasActions;
+}) {
+  return (
+    <section className="session-transcript" aria-label="Your words">
+      <div className="session-section-heading">
+        <label htmlFor="transcript">Transcript</label>
+        <span id="transcript-delivery" role="status">
+          {session.delivery}
+        </span>
+      </div>
+      <textarea
+        id="transcript"
+        aria-label="Live transcript"
+        placeholder={
+          'Speak freely. Your words appear here.\n\nYou can also type or correct a thought.'
+        }
+        spellCheck={false}
+        value={transcript}
+        onChange={(event) => actions?.updateTranscript(event.currentTarget.value)}
+      />
+      <div className="transcript-meta">
+        <span id="transcript-word-count">
+          {session.wordCount ? `${session.wordCount} words` : ''}
+        </span>
+        <button id="clear" className="text-control" onClick={() => actions?.clearCanvas()}>
+          Clear canvas
+        </button>
+      </div>
+      <details
+        key={session.sentCount ? 'sent' : 'empty'}
+        id="last-sent-details"
+        className="last-sent"
+        hidden={!session.lastSentTranscript}
+      >
+        <summary>
+          Last sent to main painter <span id="last-sent-count">{session.sentCount || ''}</span>
+        </summary>
+        <p id="last-sent-transcript">{session.lastSentTranscript}</p>
+      </details>
+    </section>
+  );
+}
+
+function PainterActivity({ session }: { session: SessionView }) {
+  const names = {
+    main: 'Main painter',
+    'refine-1': 'Background painter 1',
+    'refine-2': 'Background painter 2',
+  };
+  return (
+    <>
+      <div className="session-section-heading">
+        <span>Painters</span>
+        <span id="painters-active" role="status">
+          {session.activity}
+        </span>
+      </div>
+      {session.painters.map((painter, index) => (
+        <div
+          key={painter.id}
+          id={`painter-${painter.id}`}
+          className={`painter-row painter-${painter.id}`}
+          data-stage={painter.stage}
+          aria-busy={painter.isBusy}
+        >
+          <span className="painter-number" aria-hidden="true">
+            {String(index + 1).padStart(2, '0')}
+          </span>
+          <div className="painter-copy">
+            <div className="painter-line">
+              <span className="painter-name">{names[painter.id]}</span>
+              <span id={`painter-${painter.id}-time`} className="painter-time" aria-hidden="true">
+                {painter.elapsedSeconds ? `${painter.elapsedSeconds}s` : ''}
+              </span>
+            </div>
+            <span
+              id={`painter-${painter.id}-detail`}
+              className="painter-detail"
+              title={painter.detail}
+            >
+              {painter.detail}
+            </span>
+          </div>
+          <span id={`painter-${painter.id}-state`} className="painter-state" role="status">
+            {painter.label}
+          </span>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function RecordingControls({
+  recording,
+  audioMode,
+  actions,
+}: {
+  recording: RecordingView;
+  audioMode: string;
+  actions?: CanvasActions;
+}) {
+  const [isPreviewVisible, setPreviewVisible] = useState(false);
+  const preview = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    setPreviewVisible(false);
+  }, [recording.videoUrl]);
+  useEffect(() => {
+    if (!isPreviewVisible || recording.isBusy) preview.current?.pause();
+  }, [isPreviewVisible, recording.isBusy]);
+  let buttonLabel = 'Record session';
+  if (recording.phase === 'starting') buttonLabel = 'Opening mic…';
+  if (recording.phase === 'recording') buttonLabel = 'Finish recording';
+  if (recording.phase === 'stopping') buttonLabel = 'Saving…';
+  const isExporting = recording.exportProgress !== null;
+  const selected = recording.selectedRecording;
+  return (
+    <section
+      id="recording-section"
+      className="session-recording"
+      aria-label="Session recording"
+      data-state={recording.phase}
+    >
+      <div className="session-section-heading">
+        <span>Recording</span>
+        <span id="recording-time" aria-live="off">
+          {recording.isBusy ? recording.elapsed : ''}
+        </span>
+      </div>
+      <div className="recording-controls">
+        <button
+          id="record-session"
+          className="record-button"
+          disabled={!recording.isSupported || recording.isSaving || isExporting}
+          aria-pressed={recording.phase === 'recording'}
+          onClick={() => void actions?.toggleRecording()}
+        >
+          {buttonLabel}
+        </button>
+        <select
+          id="recording-audio"
+          aria-label="Recording audio"
+          value={audioMode}
+          disabled={recording.isBusy}
+          onChange={(event) => actions?.setRecordingAudio(event.currentTarget.value)}
+        >
+          <option value="voice">Voice + canvas</option>
+          <option value="silent">Canvas only</option>
+        </select>
+      </div>
+      <p id="recording-status" className="recording-status" role="status">
+        {recording.message}
+      </p>
+      <div
+        id="recording-result"
+        className="recording-result"
+        hidden={recording.isBusy || !selected}
+      >
+        <a
+          id="download-recording"
+          href={recording.videoUrl || undefined}
+          download={recording.videoFilename}
+        >
+          Download {selected?.audio ? 'voice + canvas' : 'canvas video'}
+        </a>
+        <button id="play-recording" onClick={() => setPreviewVisible(!isPreviewVisible)}>
+          Play
+        </button>
+        <button
+          id="make-timelapse"
+          hidden={!selected?.counts?.frame || !!recording.timelapseUrl}
+          disabled={isExporting}
+          onClick={() => void actions?.createTimelapse()}
+        >
+          {isExporting
+            ? `Creating 8× · ${Math.round((recording.exportProgress || 0) * 100)}%`
+            : 'Create silent 8× timelapse'}
+        </button>
+        <button
+          id="cancel-timelapse"
+          hidden={!isExporting}
+          onClick={() => actions?.cancelTimelapse()}
+        >
+          Cancel export
+        </button>
+        <a
+          id="download-timelapse"
+          href={recording.timelapseUrl || undefined}
+          download={recording.timelapseFilename}
+          hidden={!recording.timelapseUrl}
+        >
+          Download silent 8× timelapse
+        </a>
+        <video
+          id="recording-preview"
+          ref={preview}
+          key={recording.videoUrl}
+          src={recording.videoUrl || undefined}
+          controls
+          playsInline
+          preload="metadata"
+          aria-label="Recorded canvas and voice"
+          hidden={!isPreviewVisible}
+        />
+      </div>
+      <details
+        id="saved-recordings"
+        className="saved-recordings"
+        hidden={!recording.savedRecordings.length}
+      >
+        <summary>Saved recordings on this device</summary>
+        <div id="recording-history">
+          {recording.savedRecordings.map((saved) => (
+            <div className="recording-history-row" key={saved.id}>
+              <button onClick={() => void actions?.selectRecording(saved)}>
+                {new Date(saved.created).toLocaleString([], {
+                  month: 'short',
+                  day: 'numeric',
+                  hour: 'numeric',
+                  minute: '2-digit',
+                })}{' '}
+                · {recordingClock(saved.duration || 0)}
+                {saved.state === 'recording' ? ' · recovered' : ''}
+              </button>
+              <button
+                disabled={recording.isBusy || isExporting}
+                aria-label={`Delete saved recording from ${new Date(saved.created).toLocaleString()}`}
+                onClick={() => void actions?.deleteRecording(saved)}
+              >
+                Delete
+              </button>
+            </div>
+          ))}
+        </div>
+      </details>
+    </section>
+  );
+}
+
+export function SessionPanel({ state, actions }: ControlProps) {
+  return (
+    <aside
+      id="transcript-panel"
+      className="transcript-drawer session-panel"
+      aria-label="Live transcript and painter activity"
+      hidden={!state.isTranscriptOpen}
+    >
+      <div className="panel-heading">
+        <span className="micro-label">THE LIVE SESSION</span>
+        <button
+          id="close-transcript"
+          className="icon-control"
+          aria-label="Close transcript"
+          onClick={() => actions?.closeTranscript()}
+        >
+          <Icon name="close" />
+        </button>
+      </div>
+      <div className="session-panel-title">
+        <h2>Words into view.</h2>
+        <span id="transcript-source" className="session-source">
+          {state.session.microphone}
+        </span>
+      </div>
+      <TranscriptPanel transcript={state.transcript} session={state.session} actions={actions} />
+      <section className="session-painters" aria-label="Live painter activity">
+        <PainterActivity session={state.session} />
+        <div
+          id="refinement-controls"
+          className="refinement-controls"
+          hidden={!state.showRefinements}
+        >
+          <span id="refinement-status" role="status">
+            {state.refinementStatus}
+          </span>
+          <button
+            id="pause-refinement"
+            aria-pressed={state.areRefinementsPaused}
+            onClick={() => actions?.toggleRefinements()}
+          >
+            {state.refinementButtonLabel}
+          </button>
+          <button id="cancel-refinement" onClick={() => actions?.cancelRefinements()}>
+            Cancel refinements
+          </button>
+          <details id="visual-review-details" hidden={!state.showReview}>
+            <summary id="visual-review-summary">{state.reviewSummary}</summary>
+            <div id="visual-review-findings">
+              {state.reviewFindings.map((finding, index) => (
+                <p key={index}>{finding}</p>
+              ))}
+            </div>
+          </details>
+        </div>
+      </section>
+      <RecordingControls
+        recording={state.recording}
+        audioMode={state.recordingAudioMode}
+        actions={actions}
+      />
+      <p className="panel-note session-privacy">
+        Your model receives the transcript. Recordings stay on this device. Basic visit counts use
+        an anonymous browser cookie; no speech, recordings or IP addresses are stored in traffic
+        data.
+      </p>
+    </aside>
+  );
+}

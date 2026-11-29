@@ -1,3 +1,6 @@
+#app {
+  display: contents;
+}
 @font-face {
   font-family: 'Instrument Serif';
   font-style: normal;

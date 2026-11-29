@@ -49,15 +49,18 @@ export class PixiStage {
     this.explanationWorld = new ExplanationWorld();
     this.motionPaused = false;
     this.ready = false;
+    this.isDisposed = false;
     this.dirty = true;
     this.age = 0;
     this.preference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    this.preference?.addEventListener?.('change', () => this.invalidate());
+    this.handleMotionPreferenceChange = () => this.invalidate();
+    this.preference?.addEventListener?.('change', this.handleMotionPreferenceChange);
     if (this.P && host?.insertBefore) this.initializing = this.initialize();
   }
   async initialize() {
     try {
       await document.fonts?.ready;
+      if (this.isDisposed) return;
       const P = this.P;
       this.app = new P.Application();
       await this.app.init({
@@ -69,6 +72,13 @@ export class PixiStage {
         powerPreference: 'low-power',
         autoStart: false,
       });
+      if (this.isDisposed) {
+        this.app.destroy(
+          { removeView: true },
+          { children: true, texture: false, textureSource: false },
+        );
+        return;
+      }
       this.surface = this.app.canvas;
       this.surface.id = 'paint';
       this.surface.setAttribute('aria-hidden', 'true');
@@ -107,18 +117,39 @@ export class PixiStage {
       });
       this.observer.observe(this.host);
       this.observer.observe(this.svg);
-      document.addEventListener('visibilitychange', () => {
+      this.handleVisibilityChange = () => {
         if (document.hidden) this.app.ticker.stop();
         else this.invalidate();
-      });
-      this.surface.addEventListener('webglcontextlost', (event) => {
+      };
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+      this.handleContextLoss = (event) => {
         event.preventDefault();
         this.fallback();
-      });
+      };
+      this.surface.addEventListener('webglcontextlost', this.handleContextLoss);
       this.invalidate();
     } catch (error) {
+      if (this.isDisposed) return;
       this.fallback(error);
     }
+  }
+  dispose() {
+    if (this.isDisposed) return;
+    this.isDisposed = true;
+    this.ready = false;
+    this.observer?.disconnect();
+    this.preference?.removeEventListener?.('change', this.handleMotionPreferenceChange);
+    if (this.handleVisibilityChange)
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    if (this.handleContextLoss)
+      this.surface?.removeEventListener('webglcontextlost', this.handleContextLoss);
+    this.frameListeners?.clear();
+    this.app?.ticker?.stop();
+    if (this.app?.renderer)
+      this.app.destroy(
+        { removeView: true },
+        { children: true, texture: false, textureSource: false },
+      );
   }
   fallback(error) {
     this.ready = false;

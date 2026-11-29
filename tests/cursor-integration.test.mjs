@@ -1,3 +1,4 @@
+import { createUiStore } from '../client/ui/store.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,7 +9,6 @@ import { CursorOverlay } from '../client/cursor-overlay.mjs';
 import { handleRequest } from '../worker/index.mjs';
 import { PixiStage } from '../client/pixi-stage.mjs';
 import { qualityPNG, qualityAccepted } from './quality-fixtures.mjs';
-
 const primitive = (id, kind, extra = {}) => ({
   id,
   kind,
@@ -37,7 +37,9 @@ const drawing = (id, x, fact = id) => ({
   width: 340,
   height: 260,
   primitives: [
-    primitive('outline', 'path', { path: 'M 20 160 L 100 60 L 180 160' }),
+    primitive('outline', 'path', {
+      path: 'M 20 160 L 100 60 L 180 160',
+    }),
     primitive('label', 'text', {
       x: 20,
       y: 220,
@@ -81,12 +83,23 @@ function responseStream(body, signal) {
     response: new Response(stream),
     delta(value) {
       controller.enqueue(
-        new TextEncoder().encode(sse({ type: 'response.output_text.delta', delta: value })),
+        new TextEncoder().encode(
+          sse({
+            type: 'response.output_text.delta',
+            delta: value,
+          }),
+        ),
       );
     },
     finish(value = '') {
       if (value) this.delta(value);
-      controller.enqueue(new TextEncoder().encode(sse({ type: 'response.completed' })));
+      controller.enqueue(
+        new TextEncoder().encode(
+          sse({
+            type: 'response.completed',
+          }),
+        ),
+      );
       controller.close();
       this.open = false;
     },
@@ -94,23 +107,39 @@ function responseStream(body, signal) {
 }
 function completeResponse(value) {
   return new Response(
-    sse({ type: 'response.output_text.delta', delta: JSON.stringify(value) }) +
-      sse({ type: 'response.completed' }),
+    sse({
+      type: 'response.output_text.delta',
+      delta: JSON.stringify(value),
+    }) +
+      sse({
+        type: 'response.completed',
+      }),
   );
 }
-
 test('main patches rebase on live refinements, including unchanged snapshot echoes and partial previews', () => {
   const a = drawing('valley', 40),
     b = drawing('river', 430, '3 branches'),
-    baseline = validateFreeformScene({ title: 'Landscape', type: 'freeform', drawings: [a, b] });
+    baseline = validateFreeformScene({
+      title: 'Landscape',
+      type: 'freeform',
+      drawings: [a, b],
+    });
   const refined = applyRefinementDrawing(a, {
     action: 'refine',
     scope_id: a.id,
     base_version: 1,
-    primitives: [{ ...a.primitives[0], path: 'M 20 160 Q 100 20 180 160' }],
+    primitives: [
+      {
+        ...a.primitives[0],
+        path: 'M 20 160 Q 100 20 180 160',
+      },
+    ],
     remove_ids: [],
   });
-  const current = validateFreeformScene({ ...baseline, drawings: [refined, b] }),
+  const current = validateFreeformScene({
+      ...baseline,
+      drawings: [refined, b],
+    }),
     c = drawing('village', 820);
   const decision = rebaseMainDecision(update([a, c]), baseline, current);
   assert.equal(
@@ -122,13 +151,15 @@ test('main patches rebase on live refinements, including unchanged snapshot echo
     {
       action: 'update',
       changedIds: ['village'],
-      scene: validateFreeformScene({ ...baseline, drawings: [a, b, c] }),
+      scene: validateFreeformScene({
+        ...baseline,
+        drawings: [a, b, c],
+      }),
     },
     current,
   );
   assert.equal(preview.scene.drawings[0].primitives[0].path, refined.primitives[0].path);
 });
-
 test('cursor SVG visibility uses the real hidden attribute and follows the camera without moving it', () => {
   const original = globalThis.document;
   globalThis.document = {
@@ -140,18 +171,37 @@ test('cursor SVG visibility uses the real hidden attribute and follows the camer
   };
   try {
     const svg = document.createElementNS('', 'svg'),
-      camera = { current: { x: 0, y: 0, width: 1300, height: 800 } },
+      camera = {
+        current: {
+          x: 0,
+          y: 0,
+          width: 1300,
+          height: 800,
+        },
+      },
       before = structuredClone(camera.current);
     svg.setAttribute('hidden', '');
     const overlay = new CursorOverlay(
       svg,
-      { getBoundingClientRect: () => ({ width: 1200 }) },
+      {
+        getBoundingClientRect: () => ({
+          width: 1200,
+        }),
+      },
       camera,
     );
     overlay.setScene(
-      validateFreeformScene({ title: 'Test', type: 'freeform', drawings: [drawing('valley', 40)] }),
+      validateFreeformScene({
+        title: 'Test',
+        type: 'freeform',
+        drawings: [drawing('valley', 40)],
+      }),
     );
-    overlay.activity({ id: 'main', state: 'composing', scopeId: 'valley' });
+    overlay.activity({
+      id: 'main',
+      state: 'composing',
+      scopeId: 'valley',
+    });
     assert.equal(svg.hasAttribute('hidden'), false);
     assert.equal(
       svg.querySelector('[data-drawing-cursor="main"]').getAttribute('data-cursor-scope'),
@@ -164,7 +214,6 @@ test('cursor SVG visibility uses the real hidden attribute and follows the camer
     globalThis.document = original;
   }
 });
-
 test('real app streams its first primitive, refines an older region during newer speech, and rejects stale corrections/undo/clear', async (t) => {
   class Element extends VectorElement {
     constructor(tag = 'div') {
@@ -192,13 +241,21 @@ test('real app streams its first primitive, refines an older region during newer
       this.listeners[type] = fn;
     }
     click() {
-      return this.onclick?.({ target: this, preventDefault() {} });
+      return this.onclick?.({
+        target: this,
+        preventDefault() {},
+      });
     }
     focus() {
       document.activeElement = this;
     }
     getBoundingClientRect() {
-      return { width: 1200, height: 700, left: 0, top: 0 };
+      return {
+        width: 1200,
+        height: 700,
+        left: 0,
+        top: 0,
+      };
     }
   }
   const previous = {
@@ -212,16 +269,11 @@ test('real app streams its first primitive, refines an older region during newer
     background = [],
     reviews = [];
   PixiStage.prototype.captureDrawing = async () => qualityPNG();
-  const html = fs.readFileSync(new URL('../client/index.html', import.meta.url), 'utf8');
-  for (const match of html.matchAll(/<([a-z]+)\b[^>]*\bid="([^"]+)"[^>]*>/g)) {
-    const el = new Element(match[1]);
-    if (/\shidden(?:\s|>)/.test(match[0])) {
-      el.hidden = true;
-      el.setAttribute('hidden', '');
-    }
-    elements.set(match[2], el);
-  }
-  const get = (id) => elements.get(id),
+  const get = (id) => {
+      if (!elements.has(id))
+        elements.set(id, new Element(id === 'visual' || id === 'cursor-overlay' ? 'svg' : 'div'));
+      return elements.get(id);
+    },
     a = drawing('valley', 40),
     b = drawing('river', 430, '3 branches'),
     c = drawing('village', 820),
@@ -238,12 +290,23 @@ test('real app streams its first primitive, refines an older region during newer
   };
   globalThis.window = {
     innerWidth: 1200,
-    matchMedia: () => ({ matches: true, addEventListener() {} }),
+    matchMedia: () => ({
+      matches: true,
+      addEventListener() {},
+    }),
   };
   globalThis.fetch = async (url, options) => {
     if (url === '/api/config')
-      return Response.json({ configured: true, model: 'gpt-4.1-mini', connectionSource: 'app' });
-    if (url.startsWith('/api/traffic')) return Response.json({ tracked: true, is_owner: false });
+      return Response.json({
+        configured: true,
+        model: 'gpt-4.1-mini',
+        connectionSource: 'app',
+      });
+    if (url.startsWith('/api/traffic'))
+      return Response.json({
+        tracked: true,
+        is_owner: false,
+      });
     const body = JSON.parse(options.body);
     if (url === '/api/scene') {
       assert.equal(body.visualProtocol, 6);
@@ -277,8 +340,8 @@ test('real app streams its first primitive, refines an older region during newer
     background.push(call);
     return call.response;
   };
-  t.after(() => {
-    get('clear').click();
+  t.after(async () => {
+    await controller.dispose();
     for (const call of [...main, ...background, ...reviews]) if (call.open) call.finish();
     PixiStage.prototype.captureDrawing = previous.capture;
     Object.assign(globalThis, {
@@ -287,11 +350,13 @@ test('real app streams its first primitive, refines an older region during newer
       fetch: previous.fetch,
     });
   });
-  await import('../client/app.js?cursor-integration');
-  await until(() => document.body.dataset.model === 'connected');
+  const ui = createUiStore();
+  const { createCanvasController } = await import('../client/canvas-controller.mjs?integration');
+  const controller = createCanvasController(ui),
+    actions = controller.actions;
+  await until(() => ui.getSnapshot().modelStatus === 'connected');
   const say = (words) => {
-    get('transcript').value = words;
-    get('transcript').listeners.input();
+    actions.updateTranscript(words);
   };
   say('Draw a valley and a river with 3 branches.');
   await until(() => main.length === 1);
@@ -311,7 +376,6 @@ test('real app streams its first primitive, refines an older region during newer
   const oldA = background.find((call) => call.body.scope_id === 'valley'),
     oldB = background.find((call) => call.body.scope_id === 'river');
   assert.ok(oldA && oldB, 'Two real independent requests own distinct earlier scopes');
-
   say('Draw a valley and a river with 3 branches. Add a village.');
   await until(() => main.length === 2);
   const second = JSON.stringify(update([a, c])),
@@ -321,7 +385,10 @@ test('real app streams its first primitive, refines an older region during newer
   main[1].delta(second.slice(0, secondCut));
   await until(() => get('visual').querySelector('[data-node="village"]'));
   const viewBefore = get('visual').getAttribute('viewBox'),
-    aRefined = { ...a.primitives[0], path: 'M 20 160 Q 100 20 180 160' };
+    aRefined = {
+      ...a.primitives[0],
+      path: 'M 20 160 Q 100 20 180 160',
+    };
   const refinement = JSON.stringify({
     action: 'refine',
     scope_id: 'valley',
@@ -367,19 +434,25 @@ test('real app streams its first primitive, refines an older region during newer
   );
   assert.equal(oldA.signal.aborted, false);
   main[1].finish(second.slice(secondCut));
-  await until(() => get('render-status').textContent.startsWith('LIVE ·'));
+  await until(() => ui.getSnapshot().renderStatus.startsWith('LIVE ·'));
   assert.equal(
     get('visual').querySelector('[data-node="valley"]').querySelector('path').getAttribute('d'),
     aRefined.path,
     'An unchanged old snapshot echo cannot overwrite refinement',
   );
-
-  say(get('transcript').value + ' Actually the river has 2 branches, not 3.');
+  say(ui.getSnapshot().transcript + ' Actually the river has 2 branches, not 3.');
   await until(() => main.length === 3);
   const corrected = {
     ...b,
     description: '2 branches',
-    primitives: b.primitives.map((p) => (p.kind === 'text' ? { ...p, text: '2 branches' } : p)),
+    primitives: b.primitives.map((p) =>
+      p.kind === 'text'
+        ? {
+            ...p,
+            text: '2 branches',
+          }
+        : p,
+    ),
   };
   main[2].finish(JSON.stringify(update([corrected], 'river')));
   await until(() =>
@@ -404,23 +477,27 @@ test('real app streams its first primitive, refines an older region during newer
     !get('visual').querySelector('[data-node="river"]').textContent.includes('3 branches'),
     'A late background stream cannot restore an old fact',
   );
-
-  say(get('transcript').value + ' Add a forest.');
+  say(ui.getSnapshot().transcript + ' Add a forest.');
   await until(() => main.length === 4);
   main[3].finish(JSON.stringify(update([d])));
   await until(() => background.some((call) => call.body.scope_id === 'forest'));
   const oldForest = background.find((call) => call.body.scope_id === 'forest');
-  get('pause-refinement').click();
+  actions.toggleRefinements();
   assert.equal(oldForest.signal.aborted, true);
-  assert.equal(get('pause-refinement').textContent, 'Resume');
-  get('undo').click();
+  assert.equal(ui.getSnapshot().refinementButtonLabel, 'Resume');
+  actions.undoVisual();
   assert.equal(get('visual').querySelector('[data-node="forest"]'), null);
   oldForest.finish(
     JSON.stringify({
       action: 'refine',
       scope_id: 'forest',
       base_version: oldForest.body.base_version,
-      primitives: [{ ...d.primitives[0], path: 'M 30 160 L 90 30 L 200 160' }],
+      primitives: [
+        {
+          ...d.primitives[0],
+          path: 'M 30 160 L 90 30 L 200 160',
+        },
+      ],
       remove_ids: [],
     }),
   );
@@ -430,16 +507,19 @@ test('real app streams its first primitive, refines an older region during newer
     null,
     'Undo cancels the entire stale refinement epoch',
   );
-  get('cancel-refinement').click();
-  assert.match(get('refinement-status').textContent, /cancelled|paused/);
-  get('clear').click();
+  actions.cancelRefinements();
+  assert.match(ui.getSnapshot().refinementStatus, /cancelled|paused/);
+  actions.clearCanvas();
   assert.equal(get('visual').children.length, 0);
   assert.equal(get('cursor-overlay').hasAttribute('hidden'), true);
 });
-
 test('freeform API uses scoped schemas, safe prior snapshots and consistent header/body limits', async () => {
   const scope = drawing('valley', 40),
-    prior = validateFreeformScene({ title: 'Landscape', type: 'freeform', drawings: [scope] });
+    prior = validateFreeformScene({
+      title: 'Landscape',
+      type: 'freeform',
+      drawings: [scope],
+    });
   let payload;
   const fetcher = async (_, options) => {
     payload = JSON.parse(options.body);
@@ -448,12 +528,20 @@ test('freeform API uses scoped schemas, safe prior snapshots and consistent head
   const request = (body) =>
     new Request('https://canvas.test/api/scene', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+      },
       body: JSON.stringify(body),
     });
   await handleRequest(
-    request({ transcript: 'Draw a valley.', visualProtocol: 5, previous: prior }),
-    { OPENAI_API_KEY: 'fixture-secret' },
+    request({
+      transcript: 'Draw a valley.',
+      visualProtocol: 5,
+      previous: prior,
+    }),
+    {
+      OPENAI_API_KEY: 'fixture-secret',
+    },
     fetcher,
   );
   assert.equal(
@@ -467,7 +555,9 @@ test('freeform API uses scoped schemas, safe prior snapshots and consistent head
   assert.ok(!JSON.stringify(payload).includes('fixture-secret'));
   const refinement = new Request('https://canvas.test/api/refine', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+    },
     body: JSON.stringify({
       transcript: 'Draw a valley.',
       scope,
@@ -477,7 +567,13 @@ test('freeform API uses scoped schemas, safe prior snapshots and consistent head
       context: {},
     }),
   });
-  const response = await handleRequest(refinement, { OPENAI_API_KEY: 'fixture-secret' }, fetcher);
+  const response = await handleRequest(
+    refinement,
+    {
+      OPENAI_API_KEY: 'fixture-secret',
+    },
+    fetcher,
+  );
   assert.equal(response.status, 200);
   assert.equal(payload.text.format.name, 'scoped_visual_refinement');
   const large = JSON.stringify({
@@ -495,17 +591,24 @@ test('freeform API uses scoped schemas, safe prior snapshots and consistent head
       },
       body: large,
     }),
-    { OPENAI_API_KEY: 'fixture-secret' },
+    {
+      OPENAI_API_KEY: 'fixture-secret',
+    },
     fetcher,
   );
   assert.equal(largeResponse.status, 200);
   const rejected = await handleRequest(
     new Request('https://canvas.test/api/scene', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Content-Length': '400000' },
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': '400000',
+      },
       body: '{}',
     }),
-    { OPENAI_API_KEY: 'fixture-secret' },
+    {
+      OPENAI_API_KEY: 'fixture-secret',
+    },
     fetcher,
   );
   assert.equal(rejected.status, 413);

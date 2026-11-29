@@ -19,6 +19,8 @@ async function buildBrowserScript(entryFile, { minify = false } = {}) {
     ...browserBuildOptions,
     entryPoints: [entryFile],
     minify,
+    jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' },
   });
   return {
     type: 'text/javascript; charset=utf-8',
@@ -58,7 +60,7 @@ async function collectBrowserAssets() {
 
   // Keep modules available for focused browser checks and the SVG fallback.
   for (const filename of fs.readdirSync('client').sort()) {
-    if (!filename.endsWith('.mjs')) continue;
+    if (!filename.endsWith('.mjs') || filename === 'canvas-controller.mjs') continue;
     assets[`/${filename}`] = {
       type: 'text/javascript; charset=utf-8',
       content: readFile(`client/${filename}`),
@@ -78,7 +80,7 @@ async function collectBrowserAssets() {
       };
     }
   }
-  assets['/app.js'] = await buildBrowserScript('client/app.js');
+  assets['/app.js'] = await buildBrowserScript('client/main.tsx', { minify: true });
   assets['/pixi.js'] = await buildBrowserScript('client/pixi-vendor.mjs', {
     minify: true,
   });

@@ -228,19 +228,10 @@ export function installCanvasTheme({ onChange = () => {} } = {}) {
   function apply() {
     active = saved || (preference?.matches ? 'dark' : 'light');
     if (root) root.dataset.theme = active;
-    const toggle = document.getElementById('toggle-theme');
-    const icon = document.getElementById('theme-icon');
-    const system = document.getElementById('system-theme');
-    const label = active === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
-    toggle?.setAttribute('aria-label', label);
-    toggle?.setAttribute('title', label);
-    toggle?.setAttribute('aria-pressed', String(active === 'dark'));
-    icon?.setAttribute('href', active === 'dark' ? '#i-sun' : '#i-moon');
-    system?.setAttribute('aria-pressed', String(!saved));
     document
       .querySelector?.('meta[name="theme-color"]')
       ?.setAttribute('content', canvasTheme(active).background);
-    onChange(active);
+    onChange(active, { usesSystemTheme: !saved });
     return active;
   }
   function set(value) {
@@ -251,24 +242,26 @@ export function installCanvasTheme({ onChange = () => {} } = {}) {
     } catch {}
     return apply();
   }
-  const toggle = document.getElementById('toggle-theme');
-  const system = document.getElementById('system-theme');
-  if (toggle) toggle.onclick = () => set(active === 'dark' ? 'light' : 'dark');
-  if (system) system.onclick = () => set(null);
-  preference?.addEventListener?.('change', () => {
+  function handleDeviceThemeChange() {
     if (!saved) apply();
-  });
-  window.addEventListener?.('storage', (event) => {
+  }
+  function handleStoredThemeChange(event) {
     if (event.key === themeStorageKey || event.key === null) {
       saved = ['dark', 'light'].includes(event.newValue) ? event.newValue : null;
       apply();
     }
-  });
+  }
+  preference?.addEventListener?.('change', handleDeviceThemeChange);
+  window.addEventListener?.('storage', handleStoredThemeChange);
   apply();
   return {
     get mode() {
       return active;
     },
     set,
+    dispose() {
+      preference?.removeEventListener?.('change', handleDeviceThemeChange);
+      window.removeEventListener?.('storage', handleStoredThemeChange);
+    },
   };
 }

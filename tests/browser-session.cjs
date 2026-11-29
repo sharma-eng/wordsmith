@@ -257,6 +257,7 @@ const { chromium } = require('playwright');
     assert.equal(await page.locator('#last-sent-details').isVisible(), false);
     assert.equal(await page.locator('#painters-active').textContent(), 'Ready');
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('#transcript-panel').waitFor({ state: 'hidden' });
     assert.equal(await page.locator('#transcript-panel').isVisible(), false);
     await page.locator('#toggle-transcript').click();
     assert.equal(await page.locator('#transcript-panel').isVisible(), true);

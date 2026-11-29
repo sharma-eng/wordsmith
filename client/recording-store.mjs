@@ -150,6 +150,11 @@ export class RecordingStore {
       },
     );
   }
+  async close() {
+    await this.pendingWrites;
+    const database = await this.databasePromise;
+    database?.close();
+  }
   async deleteRecording(recordingId) {
     await this.pendingWrites;
     await this.runTransaction(['sessions', 'parts'], 'readwrite', (transaction) => {

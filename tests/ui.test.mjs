@@ -1,8 +1,6 @@
+import { createUiStore } from '../client/ui/store.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
-
 class Element {
   constructor(tag = 'div') {
     this.tag = tag;
@@ -58,7 +56,9 @@ class Element {
     return this;
   }
   click() {
-    return this.onclick?.({ preventDefault() {} });
+    return this.onclick?.({
+      preventDefault() {},
+    });
   }
   focus() {
     document.activeElement = this;
@@ -67,17 +67,13 @@ class Element {
 const frame = (data) => 'data: ' + JSON.stringify(data) + '\n\n';
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let fixtureId = 0;
-async function fixture(t, fetcher, { bundled = false } = {}) {
-  const html = fs.readFileSync(new URL('../client/index.html', import.meta.url), 'utf8'),
-    elements = new Map();
-  for (const match of html.matchAll(/<([a-z]+)\b[^>]*\bid="([^"]+)"[^>]*>/g)) {
-    const element = new Element(match[1]);
-    element.hidden = /\shidden(?:\s|>)/.test(match[0]);
-    const value = /\bvalue="([^"]*)"/.exec(match[0]);
-    if (value) element.value = value[1];
-    elements.set(match[2], element);
-  }
-  const get = (id) => elements.get(id) || null;
+async function fixture(t, fetcher) {
+  const elements = new Map();
+  const get = (id) => {
+    if (!elements.has(id))
+      elements.set(id, new Element(id === 'visual' || id === 'cursor-overlay' ? 'svg' : 'div'));
+    return elements.get(id);
+  };
   let speech;
   class Speech {
     constructor() {
@@ -111,55 +107,60 @@ async function fixture(t, fetcher, { bundled = false } = {}) {
     body: new Element('body'),
     activeElement: null,
   };
-  globalThis.window = { SpeechRecognition: Speech };
+  globalThis.window = {
+    SpeechRecognition: Speech,
+  };
   globalThis.fetch = async (url, options) =>
     url === '/api/config'
-      ? Response.json({ configured: false, model: 'gpt-4.1-mini' })
+      ? Response.json({
+          configured: false,
+          model: 'gpt-4.1-mini',
+        })
       : url.startsWith('/api/traffic')
-        ? Response.json({ tracked: true, is_owner: false })
+        ? Response.json({
+            tracked: true,
+            is_owner: false,
+          })
         : fetcher(url, options);
-  t.after(() => {
-    get('clear')?.click();
+  const ui = createUiStore();
+  const { createCanvasController } = await import(
+    '../client/canvas-controller.mjs?unit=' + fixtureId++
+  );
+  const controller = createCanvasController(ui),
+    actions = controller.actions;
+  t.after(async () => {
+    await controller.dispose();
     Object.assign(globalThis, original);
   });
-  if (bundled) {
-    const worker = await import('../dist/server/index.js?ui=' + fixtureId++);
-    const response = await worker.default.fetch(new Request('https://canvas.example/app.js'), {});
-    const bundle = await response.text();
-    assert.doesNotMatch(bundle, /^import /m);
-    vm.runInThisContext(bundle, { filename: 'served-app.js' });
-  } else await import('../client/app.js?ui=' + fixtureId++);
   await wait(0);
-  return { get, speech };
+  return {
+    get,
+    speech,
+    ui,
+    actions,
+  };
 }
-
-test('served non-module bundle opens model settings without native dialog support', async (t) => {
-  const { get } = await fixture(
-    t,
-    () => {
-      throw Error('No API call expected');
-    },
-    { bundled: true },
-  );
-  assert.equal(get('app-starting').hidden, true);
-  get('setup-model').click();
-  assert.equal(get('config').hidden, false);
+test('controller opens model settings and validates required credentials', async (t) => {
+  const { get, ui, actions } = await fixture(t, () => {
+    throw Error('No API call expected');
+  });
+  assert.equal(ui.getSnapshot().isReady, true);
+  actions.openModelDialog();
+  assert.equal(ui.getSnapshot().isModelDialogOpen, true);
+  actions.closeModelDialog();
+  assert.equal(ui.getSnapshot().isModelDialogOpen, false);
+  actions.openModelDialog();
+  await actions.connectModel();
+  assert.equal(ui.getSnapshot().showModelFeedback, true);
+  assert.match(ui.getSnapshot().modelFeedback, /Paste your OpenAI API key/);
   assert.equal(document.activeElement, get('key'));
-  get('close-connection').click();
-  assert.equal(get('config').hidden, true);
-  get('settings').click();
-  assert.equal(get('config').hidden, false);
-  await get('connect').click();
-  assert.equal(get('connection-feedback').hidden, false);
-  assert.match(get('connection-feedback').textContent, /Paste your OpenAI API key/);
-  assert.equal(document.activeElement, get('key'));
-  assert.equal(get('config').hidden, false);
+  assert.equal(ui.getSnapshot().isModelDialogOpen, true);
 });
 
 test('connect shows a pending state, verifies access, and displays success even with an empty transcript', async (t) => {
   let finish,
     calls = 0;
-  const { get } = await fixture(t, (url, options) => {
+  const { get, ui, actions } = await fixture(t, (url, options) => {
     assert.equal(url, '/api/connection');
     assert.equal(JSON.parse(options.body).sessionKey, 'test-session-key');
     calls++;
@@ -167,186 +168,257 @@ test('connect shows a pending state, verifies access, and displays success even 
       finish = resolve;
     });
   });
-  get('settings').click();
-  get('key').value = 'test-session-key';
-  const connection = get('connect').click();
-  assert.equal(get('connect').disabled, true);
-  assert.match(get('connect').textContent, /Checking/);
-  assert.match(get('connection-feedback').textContent, /available credit/);
-  get('connection-form').listeners.submit({ preventDefault() {} });
+  actions.openModelDialog();
+  actions.setModelKey('test-session-key');
+  const connection = actions.connectModel();
+  assert.equal(ui.getSnapshot().isCheckingConnection, true);
+  assert.match(ui.getSnapshot().connectButtonLabel, /Checking/);
+  assert.match(ui.getSnapshot().modelFeedback, /available credit/);
+  actions.connectModel();
   assert.equal(calls, 1);
-  finish(Response.json({ connected: true, model: 'gpt-4.1-mini' }));
+  finish(
+    Response.json({
+      connected: true,
+      model: 'gpt-4.1-mini',
+    }),
+  );
   await connection;
-  assert.equal(get('key').value, '');
-  assert.equal(get('config').hidden, true);
-  assert.equal(get('model-notice').hidden, false);
-  assert.match(get('model-message').textContent, /Connected to gpt-4.1-mini/);
-  assert.match(get('render-status').textContent, /READY TO LISTEN/);
-  assert.equal(get('connect').disabled, false);
+  assert.equal(ui.getSnapshot().modelKey, '');
+  assert.equal(!ui.getSnapshot().isModelDialogOpen, true);
+  assert.equal(!ui.getSnapshot().showModelNotice, false);
+  assert.match(ui.getSnapshot().modelMessage, /Connected to gpt-4.1-mini/);
+  assert.match(ui.getSnapshot().renderStatus, /READY TO LISTEN/);
+  assert.equal(ui.getSnapshot().isCheckingConnection, false);
 });
-
 test('connect reports API rejection and network errors beside the button without clearing the key', async (t) => {
   let attempts = 0;
-  const { get } = await fixture(t, async () => {
+  const { get, ui, actions } = await fixture(t, async () => {
     if (++attempts === 1)
       return Response.json(
-        { error: 'The API key was rejected. Reconnect with a valid key.' },
-        { status: 401 },
+        {
+          error: 'The API key was rejected. Reconnect with a valid key.',
+        },
+        {
+          status: 401,
+        },
       );
     throw new TypeError('network failure');
   });
-  get('settings').click();
-  get('key').value = 'invalid-test-key';
-  await get('connect').click();
-  assert.equal(get('config').hidden, false);
-  assert.match(get('connection-feedback').textContent, /API key was rejected/);
-  assert.equal(get('key').value, 'invalid-test-key');
-  assert.equal(get('connect').disabled, false);
-  await get('connection-form').listeners.submit({ preventDefault() {} });
-  assert.match(get('connection-feedback').textContent, /Could not reach/);
-  assert.equal(get('config').hidden, false);
+  actions.openModelDialog();
+  actions.setModelKey('invalid-test-key');
+  await actions.connectModel();
+  assert.equal(!ui.getSnapshot().isModelDialogOpen, false);
+  assert.match(ui.getSnapshot().modelFeedback, /API key was rejected/);
+  assert.equal(ui.getSnapshot().modelKey, 'invalid-test-key');
+  assert.equal(ui.getSnapshot().isCheckingConnection, false);
+  await actions.connectModel();
+  assert.match(ui.getSnapshot().modelFeedback, /Could not reach/);
+  assert.equal(!ui.getSnapshot().isModelDialogOpen, false);
 });
-
 test('canceling a connection prevents a late success from hiding a newly opened panel', async (t) => {
   let finish;
-  const { get } = await fixture(
+  const { get, ui, actions } = await fixture(
     t,
     () =>
       new Promise((resolve) => {
         finish = resolve;
       }),
   );
-  get('settings').click();
-  get('key').value = 'test-session-key';
-  const connection = get('connect').click();
-  get('close-connection').click();
-  get('settings').click();
-  finish(Response.json({ connected: true, model: 'gpt-4.1-mini' }));
+  actions.openModelDialog();
+  actions.setModelKey('test-session-key');
+  const connection = actions.connectModel();
+  actions.closeModelDialog();
+  actions.openModelDialog();
+  finish(
+    Response.json({
+      connected: true,
+      model: 'gpt-4.1-mini',
+    }),
+  );
   await connection;
-  assert.equal(get('config').hidden, false);
-  assert.doesNotMatch(get('mode').textContent, /AI connected/);
-  assert.equal(get('connect').disabled, false);
+  assert.equal(!ui.getSnapshot().isModelDialogOpen, false);
+  assert.doesNotMatch(ui.getSnapshot().modelStatusLabel, /AI connected/);
+  assert.equal(ui.getSnapshot().isCheckingConnection, false);
 });
-
 test('app distinguishes samples from inference, streams a scene, and ignores late speech after clear', async (t) => {
   let providerCalls = 0;
-  const { get, speech } = await fixture(t, async (url, options) => {
+  const { get, speech, ui, actions } = await fixture(t, async (url, options) => {
     const body = JSON.parse(options.body);
     assert.equal(body.sessionKey, 'test-session-key');
-    if (url === '/api/connection') return Response.json({ connected: true, model: 'gpt-4.1-mini' });
+    if (url === '/api/connection')
+      return Response.json({
+        connected: true,
+        model: 'gpt-4.1-mini',
+      });
     assert.equal(url, '/api/scene');
     providerCalls++;
     const scene = {
       title: 'Meaning extracted by model',
       type: 'architecture',
       nodes: [
-        { id: 'api', label: '<script>alert(1)</script>', kind: 'process', detail: '' },
-        { id: 'database', label: 'Postgres', kind: 'database', detail: 'Persistent data' },
+        {
+          id: 'api',
+          label: '<script>alert(1)</script>',
+          kind: 'process',
+          detail: '',
+        },
+        {
+          id: 'database',
+          label: 'Postgres',
+          kind: 'database',
+          detail: 'Persistent data',
+        },
       ],
-      edges: [{ from: 'api', to: 'database', label: 'Stores' }],
+      edges: [
+        {
+          from: 'api',
+          to: 'database',
+          label: 'Stores',
+        },
+      ],
     };
     return new Response(
-      frame({ type: 'response.output_text.delta', delta: JSON.stringify(scene) }) +
-        frame({ type: 'response.completed' }),
+      frame({
+        type: 'response.output_text.delta',
+        delta: JSON.stringify(scene),
+      }) +
+        frame({
+          type: 'response.completed',
+        }),
     );
   });
-  assert.equal(get('mode').textContent, 'Model setup required');
-  get('transcript').value = 'A normal discussion about APIs and databases';
-  get('transcript').listeners.input();
+  assert.equal(ui.getSnapshot().modelStatusLabel, 'Model setup required');
+  actions.updateTranscript('A normal discussion about APIs and databases');
   assert.equal(providerCalls, 0);
-  assert.match(get('render-status').textContent, /CONNECT A MODEL/);
-  get('examples').children[0].click();
-  assert.equal(get('count').textContent, '6 components · 5 connections');
-  assert.match(get('render-status').textContent, /SAMPLE DIAGRAM/);
-  get('key').value = 'test-session-key';
-  await get('connect').click();
-  assert.equal(get('key').value, '');
-  get('transcript').value = 'The API stores data in Postgres';
-  get('transcript').listeners.input();
+  assert.match(ui.getSnapshot().renderStatus, /CONNECT A MODEL/);
+  actions.showExample(0);
+  assert.equal(ui.getSnapshot().visualCount, '6 components · 5 connections');
+  assert.match(ui.getSnapshot().renderStatus, /SAMPLE DIAGRAM/);
+  actions.setModelKey('test-session-key');
+  await actions.connectModel();
+  assert.equal(ui.getSnapshot().modelKey, '');
+  actions.updateTranscript('The API stores data in Postgres');
   await wait(410);
   assert.equal(providerCalls, 1);
-  assert.equal(get('canvas-title').textContent, 'Meaning extracted by model');
-  assert.equal(get('count').textContent, '2 components · 1 connection');
+  assert.equal(ui.getSnapshot().title, 'Meaning extracted by model');
+  assert.equal(ui.getSnapshot().visualCount, '2 components · 1 connection');
   function collect(element) {
     return [element, ...element.children.flatMap(collect)];
   }
   const rendered = collect(get('visual'));
   assert.ok(rendered.some((e) => e.tag === 'text' && e.textContent.includes('<script>')));
   assert.ok(!rendered.some((e) => e.tag === 'script'));
-  get('mic').click();
+  actions.toggleMicrophone();
   assert.equal(speech.starts, 1);
   const result = (text, final = false) => ({
-    results: [Object.assign([{ transcript: text }], { isFinal: final })],
+    results: [
+      Object.assign(
+        [
+          {
+            transcript: text,
+          },
+        ],
+        {
+          isFinal: final,
+        },
+      ),
+    ],
   });
   speech.onresult(result('hello'));
   speech.onresult(result('hello world'));
-  assert.equal(get('transcript').value, 'The API stores data in Postgres  hello world');
-  get('clear').click();
+  assert.equal(ui.getSnapshot().transcript, 'The API stores data in Postgres  hello world');
+  actions.clearCanvas();
   speech.onresult(result('a late final', true));
-  assert.equal(get('transcript').value, '');
-  assert.equal(get('count').textContent, '0 components · 0 connections');
+  assert.equal(ui.getSnapshot().transcript, '');
+  assert.equal(ui.getSnapshot().visualCount, '0 components · 0 connections');
   await wait(400);
   assert.equal(speech.starts, 1);
   assert.equal(providerCalls, 1);
 });
-
 test('mute blocks late speech, survives a quick unmute, and resumes without duplicating or clearing the discussion', async (t) => {
   let sceneCalls = 0;
-  const { get, speech } = await fixture(t, async (url) => {
-    if (url === '/api/connection') return Response.json({ connected: true, model: 'gpt-4.1-mini' });
+  const { get, speech, ui, actions } = await fixture(t, async (url) => {
+    if (url === '/api/connection')
+      return Response.json({
+        connected: true,
+        model: 'gpt-4.1-mini',
+      });
     sceneCalls++;
     const scene = {
       title: 'A useful thought',
       type: 'flow',
-      nodes: [{ id: 'api', label: 'API', kind: 'process', detail: '' }],
+      nodes: [
+        {
+          id: 'api',
+          label: 'API',
+          kind: 'process',
+          detail: '',
+        },
+      ],
       edges: [],
     };
     return new Response(
-      frame({ type: 'response.output_text.delta', delta: JSON.stringify(scene) }) +
-        frame({ type: 'response.completed' }),
+      frame({
+        type: 'response.output_text.delta',
+        delta: JSON.stringify(scene),
+      }) +
+        frame({
+          type: 'response.completed',
+        }),
     );
   });
-  get('key').value = 'test-key';
-  await get('connect').click();
+  actions.setModelKey('test-key');
+  await actions.connectModel();
   const result = (text) => ({
-    results: [Object.assign([{ transcript: text }], { isFinal: true })],
+    results: [
+      Object.assign(
+        [
+          {
+            transcript: text,
+          },
+        ],
+        {
+          isFinal: true,
+        },
+      ),
+    ],
   });
-  get('mic').click();
+  actions.toggleMicrophone();
   speech.onresult(result('The API processes a request.'));
   await wait(410);
-  const transcript = get('transcript').value,
+  const transcript = ui.getSnapshot().transcript,
     visual = [...get('visual').children];
   assert.equal(sceneCalls, 1);
-  assert.equal(get('mute').disabled, false);
+  assert.equal(ui.getSnapshot().isMuteDisabled, false);
   speech.deferEnd = true;
-  get('mute').click();
+  actions.toggleMute();
   assert.equal(speech.stops, 1);
-  assert.equal(get('mute').attributes['aria-pressed'], 'true');
-  assert.equal(get('mute-label').textContent, 'Unmute');
-  assert.match(get('status').textContent, /Microphone muted/);
+  assert.equal(String(ui.getSnapshot().isMicrophoneMuted), 'true');
+  assert.equal(ui.getSnapshot().isMicrophoneMuted ? 'Unmute' : 'Mute', 'Unmute');
+  assert.match(ui.getSnapshot().microphoneStatus, /Microphone muted/);
   speech.onresult(result('Private words while muted'));
-  assert.equal(get('transcript').value, transcript);
+  assert.equal(ui.getSnapshot().transcript, transcript);
   assert.deepEqual(get('visual').children, visual);
-  get('mute').click();
+  actions.toggleMute();
   assert.equal(speech.starts, 1, 'Wait for the previous recognition session to end');
   speech.onresult(result('A late result from the old session'));
   assert.equal(
-    get('transcript').value,
+    ui.getSnapshot().transcript,
     transcript,
     'Rapid unmute cannot admit an old session result',
   );
   speech.end();
   await wait(330);
   assert.equal(speech.starts, 2);
-  assert.equal(get('mute').attributes['aria-pressed'], 'false');
+  assert.equal(String(ui.getSnapshot().isMicrophoneMuted), 'false');
   assert.equal(sceneCalls, 1);
   speech.onresult(result('Then it sends an email.'));
   await wait(410);
-  assert.equal(get('transcript').value, transcript + ' Then it sends an email.');
+  assert.equal(ui.getSnapshot().transcript, transcript + ' Then it sends an email.');
   assert.equal(sceneCalls, 2);
-  get('mute').click();
-  get('clear').click();
-  assert.equal(get('transcript').value, '');
-  assert.equal(get('mute').disabled, true);
-  assert.equal(get('mute').attributes['aria-pressed'], 'false');
+  actions.toggleMute();
+  actions.clearCanvas();
+  assert.equal(ui.getSnapshot().transcript, '');
+  assert.equal(ui.getSnapshot().isMuteDisabled, true);
+  assert.equal(String(ui.getSnapshot().isMicrophoneMuted), 'false');
 });

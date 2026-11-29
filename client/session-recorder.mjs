@@ -26,6 +26,7 @@ export function recordingFilename(recordingDetails, suffix = '') {
   );
 }
 export class SessionRecorder {
+  /** @param {import('./ui/types.ts').SessionRecorderOptions} options */
   constructor({
     stage,
     svg,
@@ -34,14 +35,12 @@ export class SessionRecorder {
     onState = () => {},
     store = new RecordingStore(),
   }) {
-    Object.assign(this, {
-      stage,
-      svg,
-      getTitle,
-      getTheme,
-      onState,
-      recordingStore: store,
-    });
+    this.stage = stage;
+    this.svg = svg;
+    this.getTitle = getTitle;
+    this.getTheme = getTheme;
+    this.onState = onState;
+    this.recordingStore = store;
     this.state = 'idle';
     this.muted = false;
   }
@@ -392,6 +391,10 @@ export class SessionRecorder {
     if (this.confirmBeforeLeaving)
       window.removeEventListener('beforeunload', this.confirmBeforeLeaving);
   }
+  /**
+   * @param {import('./ui/types.ts').RecordingDetails} recordingDetails
+   * @param {{ speed?: number, signal?: AbortSignal, onProgress?: (progress: number) => void }} options
+   */
   async createTimelapseVideo(recordingDetails, { speed = 8, signal, onProgress = () => {} } = {}) {
     const savedFrames = await this.recordingStore.readRecordingParts(recordingDetails.id, 'frame');
     if (!savedFrames.length) throw Error('No timelapse frames were saved.');
