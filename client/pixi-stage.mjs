@@ -71,6 +71,7 @@ export class PixiStage {
     if (!this.ready || !this.P || !this.app?.renderer) throw new QualityCaptureError('Scoped GPU image capture is unavailable.');
     return rasterizeDrawing({ drawing, PIXI: this.P, renderer: this.app.renderer, convert: element => this.convert(element, {}, canvasPaintContext(theme)), signal, theme });
   }
+  subscribeFrame(callback) { this.frameListeners ||= new Set(); this.frameListeners.add(callback); return () => this.frameListeners.delete(callback); }
   clearChildren(container) { for (const child of container.removeChildren()) child.destroy({ children: true }); }
   transform(element, object) {
     const source = element.getAttribute('transform'); if (!source) return;
@@ -426,6 +427,7 @@ export class PixiStage {
       this.surface.dataset.particles = String(this.tokens.size); this.surface.dataset.workers = String(plan.pools.reduce((n, p) => n + p.rows.length, 0));
       this.surface.dataset.wraps = String(plan.wraps.length);
       this.app.renderer.render({ container: this.app.stage });
+      for (const callback of this.frameListeners || []) { try { callback(this.surface); } catch { /* A recording failure must never interrupt the live canvas. */ } }
       this.dirty = false;
       if ((reduced || (!this.world.moving && !this.explanationWorld.moving && !freeformMoving)) && !entering) this.app.ticker.stop();
     } catch (error) { this.fallback(error); }

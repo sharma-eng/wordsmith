@@ -22,7 +22,7 @@ export class SessionPanel {
     this.renderInput();
   }
   filtered(text) { this.filteredInput = text; this.renderInput(); }
-  microphone(listening, muted) { this.listening = listening; this.muted = muted; this.renderInput(); }
+  microphone(listening, muted, recording = false) { this.listening = listening; this.muted = muted; this.recording = recording; this.renderInput(); }
   main(state, { label = '', error = '' } = {}) {
     const row = this.rows.get('main');
     if (state === 'queued' && painterBusy.has(row.stage)) { this.renderInput(); return; }
@@ -74,7 +74,7 @@ export class SessionPanel {
   renderInput() {
     let state = !this.input.trim() ? 'Waiting for words' : this.sample ? 'Example · not sent' : this.rows.get('main').stage === 'error' ? 'Needs attention' : !this.connected ? 'Not sent · model needed' : this.filteredInput === this.input ? 'Filler skipped' : this.input.trim() === this.lastSent.trim() ? 'Sent' : 'Queued to send';
     panelText('transcript-delivery', state);
-    panelText('transcript-source', this.muted ? 'Muted' : this.listening ? 'Listening' : 'Mic off');
+    panelText('transcript-source', this.muted ? 'Muted' : this.listening ? 'Listening' : this.recording ? 'Recording voice' : 'Mic off');
     panelText('transcript-word-count', this.input.trim() ? `${this.input.trim().split(/\s+/).length} words` : '');
   }
   render() {

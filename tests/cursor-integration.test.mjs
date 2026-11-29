@@ -64,6 +64,7 @@ test('real app streams its first primitive, refines an older region during newer
   globalThis.window = { innerWidth: 1200, matchMedia: () => ({ matches: true, addEventListener() {} }) };
   globalThis.fetch = async (url, options) => {
     if (url === '/api/config') return Response.json({ configured: true, model: 'gpt-4.1-mini', connectionSource: 'app' });
+    if (url.startsWith('/api/traffic')) return Response.json({ tracked: true, is_owner: false });
     const body = JSON.parse(options.body);
     if (url === '/api/scene') { assert.equal(body.visualProtocol, 6); const call = responseStream(body, options.signal); main.push(call); return call.response; }
     if (url === '/api/review') {

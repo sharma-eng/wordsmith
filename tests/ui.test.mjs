@@ -34,7 +34,7 @@ async function fixture(t, fetcher, { bundled = false } = {}) {
   const original = { document: globalThis.document, window: globalThis.window, fetch: globalThis.fetch };
   globalThis.document = { getElementById: get, createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), querySelectorAll: () => [], addEventListener() {}, body: new Element('body'), activeElement: null };
   globalThis.window = { SpeechRecognition: Speech };
-  globalThis.fetch = async (url, options) => url === '/api/config' ? Response.json({ configured: false, model: 'gpt-4.1-mini' }) : fetcher(url, options);
+  globalThis.fetch = async (url, options) => url === '/api/config' ? Response.json({ configured: false, model: 'gpt-4.1-mini' }) : url.startsWith('/api/traffic') ? Response.json({ tracked: true, is_owner: false }) : fetcher(url, options);
   t.after(() => { get('clear')?.click(); Object.assign(globalThis, original); });
   if (bundled) {
     const worker = await import('../dist/server/index.js?ui=' + fixtureId++);

@@ -9,6 +9,7 @@ import { validateQualityImage, validateQualityCandidate, visualReviewSchema } fr
 import { visualModelRoutes, visualReasoning } from './model-routing.mjs';
 import { qualitySketchInstructions, qualityRepairInstructions, qualityReviewInstructions } from './quality-prompts.mjs';
 import { readRememberedConnection, rememberConnection, forgetConnectionCookie, readAppConnection, saveAppConnection, forgetAppConnection } from './connection-store.mjs';
+import { handleTraffic, recordTrafficDrawing } from './traffic.mjs';
 
 const instructions = `You are the visual thinking partner in a live meeting. Read the ongoing transcript and maintain a concise, useful diagram of the ideas being discussed. You must reason about the meaning of ordinary spoken language, NOT turn sentences into boxes.
 Select a layout from flow, architecture, mindmap, cards. Select each component kind from actor, process, database, queue, decision, note, code. Show coding patterns, decisions, ideas and system relationships using these reusable components.
@@ -101,7 +102,7 @@ function json(value, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex, nofollow, noarchive', ...extraHeaders } });
 }
 
-export async function handleRequest(request, env = {}, fetcher = fetch, files = {}) {
+export async function handleRequest(request, env = {}, fetcher = fetch, files = {}, context) {
   const url = new URL(request.url);
   // Sites supplies the verified identity headers. Link visitors share the
   // saved model/quota; changing that connection remains an owner operation.
@@ -109,6 +110,9 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
   const canManageModel = !ownerEmail || request.headers.get('oai-authenticated-user-email')?.trim().toLowerCase() === ownerEmail;
   if (url.pathname === '/api/connection' && ['POST', 'DELETE'].includes(request.method) && !canManageModel) return json({ error: 'Only the canvas owner can change the shared model connection.' }, 403);
   if (url.pathname.startsWith('/api/') && request.headers.get('Origin') && request.headers.get('Origin') !== url.origin) return json({ error: 'Request origin is not allowed.' }, 403);
+  if (url.pathname.startsWith('/api/traffic')) {
+    return await handleTraffic(request, env, Boolean(ownerEmail && canManageModel));
+  }
   let remembered = null, appState = { available: false, initialized: false, connection: null };
   if (url.pathname.startsWith('/api/')) {
     remembered = await readRememberedConnection(request, env);
@@ -128,7 +132,7 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
     else if (remembered && !env.OPENAI_API_KEY) {
       try { headers['Set-Cookie'] = await rememberConnection(request, env, remembered.key, remembered.model); } catch {}
     }
-    return json({ configured: Boolean(env.OPENAI_API_KEY || activeConnection), canManageModel, provider: 'OpenAI', model: env.OPENAI_API_KEY ? env.OPENAI_MODEL || 'gpt-4.1-mini' : activeConnection?.model || 'gpt-4.1-mini', visual_models: visualModelRoutes(env), visual_review: 'scoped-pixels', connectionSource: env.OPENAI_API_KEY ? 'server' : activeConnection ? appState.available ? 'app' : 'browser' : 'none', rememberingEnabled: Boolean(env.OPENAI_API_KEY || env.CANVAS_COOKIE_SECRET), appStorageReady: appState.available, setupRequired: !env.OPENAI_API_KEY && !activeConnection }, 200, headers);
+    return json({ configured: Boolean(env.OPENAI_API_KEY || activeConnection), canManageModel, trafficOwner: Boolean(ownerEmail && canManageModel), trafficEnabled: Boolean(env.DB), provider: 'OpenAI', model: env.OPENAI_API_KEY ? env.OPENAI_MODEL || 'gpt-4.1-mini' : activeConnection?.model || 'gpt-4.1-mini', visual_models: visualModelRoutes(env), visual_review: 'scoped-pixels', connectionSource: env.OPENAI_API_KEY ? 'server' : activeConnection ? appState.available ? 'app' : 'browser' : 'none', rememberingEnabled: Boolean(env.OPENAI_API_KEY || env.CANVAS_COOKIE_SECRET), appStorageReady: appState.available, setupRequired: !env.OPENAI_API_KEY && !activeConnection }, 200, headers);
   }
   if (url.pathname === '/api/connection' && request.method === 'DELETE') {
     if (request.headers.get('Origin') && request.headers.get('Origin') !== url.origin) return json({ error: 'Request origin is not allowed.' }, 403);
@@ -253,6 +257,10 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
     } else if (!env.OPENAI_API_KEY && !appState.available && !remembered && env.CANVAS_COOKIE_SECRET) {
       try { connectionHeaders['Set-Cookie'] = await rememberConnection(request, env, key, model); } catch { /* Keep the live diagram working if persistence is temporarily unavailable. */ }
     }
+    if (url.pathname === '/api/scene') {
+      const traffic = recordTrafficDrawing(request, env).catch(() => {});
+      if (context?.waitUntil) context.waitUntil(traffic); else await traffic;
+    }
     return new Response(upstream.body, { headers: { ...connectionHeaders, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Model': model, ...(quality ? { 'X-Visual-Protocol': '6', 'X-Model-Role': role } : {}) } });
   }
   if (url.pathname.startsWith('/api/')) return json({ error: 'Not found.' }, 404);
@@ -264,8 +272,8 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
     'Content-Type': file.type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
     'X-Robots-Tag': 'noindex, nofollow, noarchive',
-    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'"
+    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'"
   } });
 }
 
-export default { fetch(request, env) { return handleRequest(request, env, fetch, ASSETS); } };
+export default { fetch(request, env, context) { return handleRequest(request, env, fetch, ASSETS, context); } };

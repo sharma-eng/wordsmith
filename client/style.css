@@ -60,6 +60,7 @@ body[data-rich=true] #follow[aria-pressed=true]:before{content:'·';margin-right
 
 /* Transcript and real painter activity share one quiet session rail. */
 .site-header{z-index:50}
+.menu-content{max-height:calc(100dvh - 106px);overflow:auto}
 .session-panel{right:24px;top:88px;bottom:30px;width:348px;max-height:none;padding:20px 22px;gap:0;overflow:hidden}
 .session-panel-title{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:15px 0 23px}
 .session-panel .session-panel-title h2{font:29px/1.05 var(--serif);letter-spacing:-.6px;margin:0}
@@ -100,3 +101,15 @@ body[data-rich=true] #follow[aria-pressed=true]:before{content:'·';margin-right
 @media(max-width:999px){.session-panel{right:18px;top:82px;bottom:130px;max-height:none}}
 @media(max-width:600px){.session-panel{left:16px;right:16px;top:74px;bottom:125px;width:auto;padding:17px 20px}.session-panel-title{margin:9px 0 17px}.session-panel .session-panel-title h2{font-size:26px}.session-painters{padding-top:12px;margin-top:10px}.painter-row{min-height:49px;padding:7px 0}.session-panel>.session-privacy{font-size:7px;margin-top:10px;padding-top:9px}.session-panel textarea{min-height:75px}}
 @media(max-height:740px){.session-panel{overflow:auto}.session-panel-title{margin:8px 0 15px}.session-transcript{min-height:145px}.session-panel textarea{min-height:75px}.painter-row{min-height:48px;padding:7px 0}.session-panel>.session-privacy{margin-top:8px;padding-top:8px}}
+.session-recording{flex:none;border-top:1px solid var(--line);margin-top:13px;padding-top:13px}
+.session-recording .session-section-heading{margin-bottom:10px}.recording-controls{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.record-button{display:inline-flex;align-items:center;gap:8px;font-size:11px;min-height:26px}.record-button:before{content:'';height:7px;width:7px;border:1px solid var(--accent);border-radius:50%}
+.record-button[aria-pressed=true]:before{background:var(--accent);border-radius:1px}.record-button[aria-pressed=true]{color:var(--accent)}
+.recording-controls select{font:9px var(--mono);color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:5px;max-width:145px}
+.recording-status{font:9px/1.6 var(--sans);color:var(--muted);margin:7px 0 0}.recording-result{display:flex;flex-wrap:wrap;gap:8px 15px;margin-top:11px;font-size:10px;color:var(--positive)}
+.recording-result a{color:inherit;text-underline-offset:3px}.recording-result video{width:100%;max-height:180px;background:var(--paper);border:1px solid var(--line);border-radius:2px}
+.saved-recordings{font:9px/1.8 var(--mono);color:var(--muted);margin-top:9px}.saved-recordings summary{cursor:pointer}.recording-history-row{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}.recording-history-row button{font:9px var(--sans);text-align:left}
+#recording-history{max-height:130px;overflow:auto}.session-panel:has(#recording-preview:not([hidden])),.session-panel:has(#saved-recordings[open]){overflow:auto}
+.traffic-card{width:640px}.traffic-card h2{margin:20px 0;font-size:45px}.traffic-totals{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:25px 0}.traffic-totals strong{display:block;font:36px/1.2 var(--serif)}.traffic-totals span{font:9px var(--mono);color:var(--muted)}
+#traffic-devices{max-height:42vh;overflow:auto;margin:18px 0}.traffic-device{display:flex;align-items:center;justify-content:space-between;gap:16px;border-bottom:1px solid var(--line);padding:14px 0}.traffic-device>div{min-width:0}.traffic-device strong{font:12px var(--sans);display:block}.traffic-device span{font:10px/1.7 var(--sans);display:block;color:var(--muted);margin-top:5px}.traffic-device>button{font-size:10px;white-space:nowrap}.traffic-card #refresh-traffic{margin-bottom:9px}
+@media(max-width:600px){.session-recording{margin-top:10px;padding-top:10px}.session-recording .session-section-heading{margin-bottom:5px}.traffic-card{padding:22px}.traffic-device{gap:9px}.traffic-totals{gap:8px}.traffic-totals span{font-size:8px}}

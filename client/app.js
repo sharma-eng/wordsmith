@@ -17,15 +17,19 @@ import { completeObjects } from './scene.mjs';
 import { runVisualRefinement, visualFindingKinds } from './visual-quality.mjs';
 import { currentCanvasTheme, installCanvasTheme, themeCanvasSVG, canvasTheme } from './theme.mjs';
 import { SessionPanel } from './session-panel.mjs';
+import { TrafficPanel } from './traffic-panel.mjs';
+import { RecordingPanel } from './recording-panel.mjs';
 
 const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
 const empty = () => ({ title: 'Untitled thought', type: 'flow', nodes: [], edges: [] });
 let activeTheme = currentCanvasTheme();
 const sessionPanel = new SessionPanel();
+const trafficPanel = new TrafficPanel();
 let scene = empty(), committed = empty(), layout = 'auto', history = [], sessionKey = '', serverReady = false, connectionSource = 'none', model = 'gpt-4.1-mini';
 let demoTimer = null, storyTimer = null, storyIndex = 0, listening = false, muted = false, acceptingSpeech = false, recognition, speechBase = '', speechActive = false, restarting = null, restartOnEnd = false;
 let modelError = false, connectionBusy = false, connectionAttempt = 0, connectionController = null, connectionFocus = null;
 let canManageModel = true;
+let resumeAfterMute = false;
 let sampleMode = false, generationStart = 0, firstComponent = false, fitted = { width: 1100, height: 660 }, zoom = 1;
 let panX = 0, panY = 0, drag = null, interpretedTranscript = '', interpretedLayout = 'auto', cameraFollowing = true, manualFrame = null, pixiStage = null;
 let freeformMode = true, cursorOverlay = null, refiner = null, refinementCancelled = false, refinementError = '', mainTouched = new Set();
@@ -128,6 +132,11 @@ function stopFollowing() {
 
 const canvas = new CanvasRenderer($('visual'), size => { fitted = size; view(); });
 pixiStage = new PixiStage($('visual'), $('canvas'), canvas);
+const recordingPanel = new RecordingPanel({ stage: () => pixiStage, svg: $('visual'), getTitle: () => scene.title, getTheme: () => activeTheme,
+  onAudioStarted() { muted = false; if (Speech && !sampleMode && !listening) resumeSpeech(); else setMic(); },
+  onChange() { setMic(); }, onEvent: event => trafficPanel.event(event)
+});
+$('open-recording').onclick = () => { $('view-menu').open = false; setTranscriptOpen(true, { focus: false }); $('recording-section').scrollIntoView({ block: 'nearest' }); $('record-session').focus(); };
 cursorOverlay = new CursorOverlay($('cursor-overlay'), $('canvas'), camera);
 canvas.onDraw = () => { themeCanvasSVG(canvas.svg, activeTheme); pixiStage.sync(); };
 installCanvasTheme({ onChange(mode) { activeTheme = mode; themeCanvasSVG(canvas.svg, mode); pixiStage.setTheme(mode); cursorOverlay.theme = mode; cursorOverlay.draw(); } });
@@ -252,7 +261,7 @@ async function generateScene(transcript, signal, onPartial) {
     return { action: 'hold' };
   }
   sessionPanel.sent(transcript);
-  const response = await fetch('/api/scene', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+  const response = await fetch('/api/scene', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', ...trafficPanel.headers() }, body: JSON.stringify({
     transcript, previous: prior, layout: requestedLayout, sessionKey, model, appearance: activeTheme,
     visualProtocol: freeformMode ? 6 : 4, changeStart: change?.start ?? transcript.length, changeType: layoutChanged ? 'presentation' : change.type
   }) });
@@ -582,16 +591,17 @@ $('next-frame').onclick = () => { pixiStage.nextExplanationStep(); $('pause-moti
 $('replay-motion').onclick = () => { pixiStage.replayExplanation(); $('pause-motion').textContent = 'Pause motion'; $('pause-motion').setAttribute('aria-pressed', 'false'); };
 
 function setMic() {
-  sessionPanel.microphone(listening, muted);
+  recordingPanel.setMuted(muted);
+  sessionPanel.microphone(listening, muted, recordingPanel.recorder.hasAudio);
   document.body.classList.toggle('is-listening', listening);
   $('mic').classList.toggle('listening', listening);
   $('mic').classList.toggle('muted', muted);
-  $('mic-label').textContent = listening ? 'Pause listening' : muted ? 'Resume speaking' : 'Start speaking';
+  $('mic-label').textContent = !Speech ? 'Type your thought' : listening ? 'Pause listening' : muted ? 'Resume speaking' : 'Start speaking';
   $('mic').setAttribute('aria-pressed', String(listening));
   $('mic-icon').setAttribute('href', muted ? '#i-mic-off' : '#i-mic');
-  $('mute').disabled = !listening && !muted;
+  $('mute').disabled = !listening && !muted && !recordingPanel.recorder.hasAudio;
   $('mute').setAttribute('aria-pressed', String(muted));
-  $('mute').title = muted ? 'Unmute microphone' : listening ? 'Mute microphone' : 'Start speaking to enable mute';
+  $('mute').title = muted ? 'Unmute microphone' : listening || recordingPanel.recorder.hasAudio ? 'Mute microphone' : 'Start speaking to enable mute';
   $('mute-label').textContent = muted ? 'Unmute' : 'Mute';
 }
 function startRecognition() {
@@ -600,7 +610,7 @@ function startRecognition() {
   catch { listening = false; acceptingSpeech = false; speechActive = false; setMic(); $('status').textContent = 'Recognition stopped. Press Start to resume.'; }
 }
 function pauseSpeech(mute = false) {
-  listening = false; muted = mute; acceptingSpeech = false; restartOnEnd = false; clearTimeout(restarting); setMic();
+  resumeAfterMute = listening; listening = false; muted = mute || recordingPanel.recorder.hasAudio; acceptingSpeech = false; restartOnEnd = false; clearTimeout(restarting); setMic();
   if (speechActive) { try { recognition.stop(); } catch { speechActive = false; } }
   $('status').textContent = muted ? 'Microphone muted. Your canvas stays here.' : 'Paused. Pick up where you left off.';
 }
@@ -608,7 +618,7 @@ function resumeSpeech() {
   stopDemo();
   if (sampleMode) { cameraFollowing = true; manualFrame = null; engine.reset(); interpretedTranscript = ''; sampleMode = false; $('transcript').value = ''; committed = empty(); render(committed); }
   if (!speechActive) speechBase = $('transcript').value;
-  muted = false; listening = true; setMic();
+  muted = false; resumeAfterMute = false; listening = true; setMic();
   if (speechActive) { restartOnEnd = true; $('status').textContent = 'Resuming microphone…'; }
   else startRecognition();
 }
@@ -644,11 +654,15 @@ if (Speech) {
     if (listening) { pauseSpeech(); return; }
     resumeSpeech();
   };
-  $('mute').onclick = () => { if (muted) resumeSpeech(); else if (listening) pauseSpeech(true); };
 } else {
   $('mic').disabled = true; $('mic-label').textContent = 'Type your thought';
   $('status').textContent = 'Try Chrome or Edge for microphone input, or type below.';
 }
+$('mute').onclick = () => {
+  if (muted) { if (Speech && resumeAfterMute) resumeSpeech(); else { muted = false; setMic(); } }
+  else if (listening) pauseSpeech(true);
+  else if (recordingPanel.recorder.hasAudio) { resumeAfterMute = false; muted = true; setMic(); }
+};
 render(scene);
 setTranscriptOpen(window.innerWidth >= 1000, { focus: false });
 function updateConnectionPermissions() {
@@ -662,6 +676,7 @@ function updateConnectionPermissions() {
   }
 }
 fetch('/api/config', { credentials: 'same-origin' }).then(response => { if (!response.ok) throw Error(); return response.json(); }).then(config => {
+  trafficPanel.configure(config);
   canManageModel = config.canManageModel !== false;
   serverReady = config.configured; connectionSource = config.connectionSource || (serverReady ? 'server' : 'none'); document.body.dataset.model = sessionKey || serverReady ? 'connected' : 'missing'; model = config.model; $('model').value = model;
   if (config.visual_models) visualModels = { ...visualModels, ...config.visual_models };

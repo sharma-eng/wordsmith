@@ -43,6 +43,11 @@
           <button id="undo" disabled>Undo last visual</button>
           <button id="present">Focus mode <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
           <button id="export">Export SVG</button>
+          <div class="menu-divider"></div>
+          <span class="menu-label">SESSION</span>
+          <button id="open-recording">Recording & downloads</button>
+          <button id="my-device">Mark this as my device</button>
+          <button id="show-traffic" hidden>Traffic</button>
         </div>
       </details>
     </nav>
@@ -91,7 +96,14 @@
         </div>
       <div id="refinement-controls" class="refinement-controls" hidden><span id="refinement-status" role="status">No visual refinements running</span><button id="pause-refinement" aria-pressed="false">Pause refinements</button><button id="cancel-refinement">Cancel refinements</button><details id="visual-review-details" hidden><summary id="visual-review-summary">Pixel review</summary><div id="visual-review-findings"></div></details></div>
     </section>
-    <p class="panel-note session-privacy">This session stays in this tab. Your connected model receives the transcript; browser speech services may process audio remotely.</p>
+    <section id="recording-section" class="session-recording" aria-label="Session recording" data-state="idle">
+      <div class="session-section-heading"><span>Recording</span><span id="recording-time" aria-live="off"></span></div>
+      <div class="recording-controls"><button id="record-session" class="record-button" aria-pressed="false">Record session</button><select id="recording-audio" aria-label="Recording audio"><option value="voice">Voice + canvas</option><option value="silent">Canvas only</option></select></div>
+      <p id="recording-status" class="recording-status" role="status">Voice + canvas. Saved only on this device.</p>
+      <div id="recording-result" class="recording-result" hidden><a id="download-recording" download>Download video</a><button id="play-recording">Play</button><button id="make-timelapse">Create silent 8× timelapse</button><button id="cancel-timelapse" hidden>Cancel export</button><a id="download-timelapse" download hidden>Download silent 8× timelapse</a><video id="recording-preview" controls playsinline preload="metadata" aria-label="Recorded canvas and voice" hidden></video></div>
+      <details id="saved-recordings" class="saved-recordings" hidden><summary>Saved recordings on this device</summary><div id="recording-history"></div></details>
+    </section>
+    <p class="panel-note session-privacy">Your model receives the transcript. Recordings stay on this device. Basic visit counts use an anonymous browser cookie; no speech, recordings or IP addresses are stored in traffic data.</p>
   </aside>
   <div class="voice-dock">
     <div id="story-controls" class="story-controls" hidden><span id="story-chapter"></span><button id="story-next" class="inline-control"></button></div>
@@ -104,6 +116,14 @@
   </div>
   <footer class="canvas-footer"><span class="folio">S / C <span>01</span></span><span id="count">0 components</span><span id="latency" class="sr-only">Waiting for an idea</span><span class="session-note">A thought, in progress.</span></footer>
   <button id="exit-presentation" class="exit-presentation">Exit focus <svg class="arrow-icon back-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+  <div id="traffic-modal" class="connection-overlay" role="dialog" aria-modal="true" aria-labelledby="traffic-title" hidden>
+    <section class="connection-card traffic-card">
+      <div class="panel-heading"><span class="micro-label">THE AUDIENCE</span><button id="close-traffic" class="icon-control" aria-label="Close traffic"><svg><use href="#i-close"/></svg></button></div>
+      <h2 id="traffic-title">Who’s here.</h2><p id="traffic-description" class="panel-note"></p>
+      <a id="traffic-signin" class="owner-signin" href="/signin-with-chatgpt" target="_top">Sign in as owner <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+      <div id="traffic-owner" hidden><div class="traffic-totals"><div><strong id="traffic-others">0</strong><span>Other devices</span></div><div><strong id="traffic-own">0</strong><span>Your devices</span></div><div><strong id="traffic-drawings">0</strong><span>Other drawing requests</span></div></div><p id="traffic-message" class="panel-note" role="status"></p><div id="traffic-devices"></div><button id="refresh-traffic" class="text-control">Refresh traffic</button><p class="panel-note">A device means one browser profile, not a confirmed person. Mark your other browsers as yours to exclude them. Cookies reset in private browsing or when cleared. Counts begin with this update.</p></div>
+    </section>
+  </div>
   <div id="config" class="connection-overlay" role="dialog" aria-modal="true" aria-labelledby="connection-title" hidden>
     <form id="connection-form" class="connection-card">
       <div class="panel-heading"><span class="micro-label">THE CONNECTION</span><button id="close-connection" type="button" class="icon-control" aria-label="Close model settings"><svg><use href="#i-close"/></svg></button></div>
