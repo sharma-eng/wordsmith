@@ -12,12 +12,15 @@
     "test:rich-canvas": "node tests/browser-rich-canvas.cjs",
     "test:pixi": "node tests/browser-pixi.cjs",
     "test:theme": "node tests/browser-theme.cjs",
-    "test:session": "node tests/browser-session.cjs"
+    "test:session": "node tests/browser-session.cjs",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "dependencies": {
     "pixi.js": "8.23.0"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "prettier": "3.10.1"
   }
 }

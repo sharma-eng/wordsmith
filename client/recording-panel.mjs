@@ -1,70 +1,225 @@
 import { SessionRecorder, recordingClock, recordingFilename } from './session-recorder.mjs';
-
+function getRecordingButtonLabel(state) {
+  const labels = {
+    starting: 'Opening mic…',
+    recording: 'Finish recording',
+    stopping: 'Saving…',
+  };
+  return labels[state] || 'Record session';
+}
+function getRecordingStatusMessage({ state, error, persistent, muted, hasVoice }) {
+  if (error) return error;
+  if (state === 'recording') {
+    if (!hasVoice) return 'Recording canvas · no audio';
+    return muted ? 'Recording canvas · microphone muted' : 'Recording voice + canvas';
+  }
+  if (state === 'stopping') return 'Finishing your video…';
+  if (state === 'ready') {
+    return persistent
+      ? 'Saved on this device. Ready to download.'
+      : 'Ready to download. Keep this tab open.';
+  }
+  return 'Voice + canvas. Saved only on this device.';
+}
 export class RecordingPanel {
   constructor({ onAudioStarted = () => {}, onChange = () => {}, onEvent = () => {}, ...options }) {
-    this.onAudioStarted = onAudioStarted; this.onChange = onChange; this.onEvent = onEvent;
-    this.recorder = new SessionRecorder({ ...options, onState: state => this.render(state) });
-    this.button = document.getElementById('record-session'); this.audio = document.getElementById('recording-audio');
-    this.button.onclick = async () => {
-      if (this.recorder.active) { await this.recorder.stop(); return; }
-      try { const meta = await this.recorder.start({ audio: this.audio.value !== 'silent' }); if (meta) { this.onEvent('started'); if (meta.audio) this.onAudioStarted(); } } catch {}
+    this.onAudioStarted = onAudioStarted;
+    this.onChange = onChange;
+    this.onEvent = onEvent;
+    this.sessionRecorder = new SessionRecorder({
+      ...options,
+      onState: (state) => this.renderRecordingState(state),
+    });
+    this.recordButton = document.getElementById('record-session');
+    this.audioModeSelect = document.getElementById('recording-audio');
+    this.recordButton.onclick = async () => {
+      if (this.sessionRecorder.active) {
+        await this.sessionRecorder.stop();
+        return;
+      }
+      try {
+        const recordingDetails = await this.sessionRecorder.start({
+          audio: this.audioModeSelect.value !== 'silent',
+        });
+        if (recordingDetails) {
+          this.onEvent('started');
+          if (recordingDetails.audio) this.onAudioStarted();
+        }
+      } catch {}
     };
-    document.getElementById('make-timelapse').onclick = () => this.exportTimelapse();
-    document.getElementById('cancel-timelapse').onclick = () => this.exporting?.abort();
-    document.getElementById('play-recording').onclick = () => { const video = document.getElementById('recording-preview'); video.hidden = !video.hidden; if (video.hidden) video.pause(); };
-    document.getElementById('saved-recordings').addEventListener('toggle', () => { if (document.getElementById('saved-recordings').open) this.loadSaved(); });
-    const supported = !!globalThis.MediaRecorder && !!globalThis.HTMLCanvasElement?.prototype.captureStream;
-    this.supported = supported;
-    if (!supported) { this.button.disabled = true; document.getElementById('recording-status').textContent = 'Recording needs current Chrome, Edge or Safari.'; }
-    this.loadSaved();
+    document.getElementById('make-timelapse').onclick = () => this.exportTimelapseVideo();
+    document.getElementById('cancel-timelapse').onclick = () =>
+      this.timelapseAbortController?.abort();
+    document.getElementById('play-recording').onclick = () => {
+      const previewVideo = document.getElementById('recording-preview');
+      previewVideo.hidden = !previewVideo.hidden;
+      if (previewVideo.hidden) previewVideo.pause();
+    };
+    document.getElementById('saved-recordings').addEventListener('toggle', () => {
+      if (document.getElementById('saved-recordings').open) this.loadSavedRecordings();
+    });
+    const isRecordingSupported =
+      !!globalThis.MediaRecorder && !!globalThis.HTMLCanvasElement?.prototype.captureStream;
+    this.isRecordingSupported = isRecordingSupported;
+    if (!isRecordingSupported) {
+      this.recordButton.disabled = true;
+      document.getElementById('recording-status').textContent =
+        'Recording needs current Chrome, Edge or Safari.';
+    }
+    this.loadSavedRecordings();
   }
-  setMuted(value) { this.recorder.setMuted(value); }
-  render({ state, elapsed, meta, error, persistent, muted }) {
-    const key = [state, Math.floor(elapsed / 1000), meta?.id, error, persistent, muted].join('|'); if (key === this.lastRender) return; this.lastRender = key;
-    const busy = ['starting', 'recording', 'stopping'].includes(state), capturing = state === 'recording';
-    this.button.textContent = state === 'starting' ? 'Opening mic…' : state === 'stopping' ? 'Saving…' : capturing ? 'Finish recording' : 'Record session';
-    this.button.disabled = ['starting', 'stopping'].includes(state) || !!this.exporting;
-    this.button.setAttribute('aria-pressed', String(capturing)); this.audio.disabled = busy;
+  setMicrophoneMuted(value) {
+    this.sessionRecorder.setMuted(value);
+  }
+  renderRecordingState({ state, elapsed, meta: recordingDetails, error, persistent, muted }) {
+    const renderStateKey = [
+      state,
+      Math.floor(elapsed / 1000),
+      recordingDetails?.id,
+      error,
+      persistent,
+      muted,
+    ].join('|');
+    if (renderStateKey === this.lastRenderedState) return;
+    this.lastRenderedState = renderStateKey;
+    const isBusy = ['starting', 'recording', 'stopping'].includes(state);
+    const isCapturing = state === 'recording';
+    this.recordButton.textContent = getRecordingButtonLabel(state);
+    this.recordButton.disabled =
+      ['starting', 'stopping'].includes(state) || !!this.timelapseAbortController;
+    this.recordButton.setAttribute('aria-pressed', String(isCapturing));
+    this.audioModeSelect.disabled = isBusy;
     document.getElementById('recording-section').dataset.state = state;
-    document.getElementById('recording-time').textContent = busy ? recordingClock(elapsed) : '';
-    document.getElementById('recording-status').textContent = error || (capturing ? this.recorder.meta?.audio ? muted ? 'Recording canvas · microphone muted' : 'Recording voice + canvas' : 'Recording canvas · no audio' : state === 'stopping' ? 'Finishing your video…' : state === 'ready' ? persistent ? 'Saved on this device. Ready to download.' : 'Ready to download. Keep this tab open.' : 'Voice + canvas. Saved only on this device.');
-    document.getElementById('recording-result').hidden = busy || !this.selected;
-    if (state === 'ready' && meta) { this.onEvent('finished'); this.select(meta); this.loadSaved(); }
+    document.getElementById('recording-time').textContent = isBusy ? recordingClock(elapsed) : '';
+    document.getElementById('recording-status').textContent = getRecordingStatusMessage({
+      state,
+      error,
+      persistent,
+      muted,
+      hasVoice: this.sessionRecorder.recordingDetails?.audio,
+    });
+    document.getElementById('recording-result').hidden = isBusy || !this.selectedRecording;
+    if (state === 'ready' && recordingDetails) {
+      this.onEvent('finished');
+      this.selectRecording(recordingDetails);
+      this.loadSavedRecordings();
+    }
     this.onChange();
   }
-  async loadSaved() {
+  async loadSavedRecordings() {
     try {
-      const sessions = await this.recorder.store.list(), list = document.getElementById('recording-history'); list.replaceChildren();
-      document.getElementById('saved-recordings').hidden = !sessions.length;
-      for (const meta of sessions) {
-        const row = document.createElement('div'), open = document.createElement('button'), remove = document.createElement('button'); row.className = 'recording-history-row';
-        open.textContent = `${new Date(meta.created).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${recordingClock(meta.duration || 0)}${meta.state === 'recording' ? ' · recovered' : ''}`;
-        open.onclick = () => this.select(meta); remove.textContent = 'Delete'; remove.setAttribute('aria-label', 'Delete saved recording from ' + new Date(meta.created).toLocaleString());
-        remove.onclick = async () => { if (this.recorder.active || this.exporting) return; try { await this.recorder.store.remove(meta.id); if (this.selected?.id === meta.id) { this.selected = null; if (this.videoURL) URL.revokeObjectURL(this.videoURL); document.getElementById('recording-preview').pause(); document.getElementById('recording-preview').removeAttribute('src'); document.getElementById('recording-result').hidden = true; } await this.loadSaved(); } catch { document.getElementById('recording-status').textContent = 'Could not remove that recording. Try again.'; } };
-        row.append(open, remove); list.append(row);
+      const savedRecordings = await this.sessionRecorder.recordingStore.listRecordings();
+      const recordingHistoryList = document.getElementById('recording-history');
+      recordingHistoryList.replaceChildren();
+      document.getElementById('saved-recordings').hidden = !savedRecordings.length;
+      for (const recordingDetails of savedRecordings) {
+        const recordingHistoryRow = document.createElement('div');
+        const openRecordingButton = document.createElement('button');
+        const deleteRecordingButton = document.createElement('button');
+        recordingHistoryRow.className = 'recording-history-row';
+        openRecordingButton.textContent = `${new Date(recordingDetails.created).toLocaleString([], {
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+        })} · ${recordingClock(recordingDetails.duration || 0)}${recordingDetails.state === 'recording' ? ' · recovered' : ''}`;
+        openRecordingButton.onclick = () => this.selectRecording(recordingDetails);
+        deleteRecordingButton.textContent = 'Delete';
+        deleteRecordingButton.setAttribute(
+          'aria-label',
+          'Delete saved recording from ' + new Date(recordingDetails.created).toLocaleString(),
+        );
+        deleteRecordingButton.onclick = async () => {
+          if (this.sessionRecorder.active || this.timelapseAbortController) return;
+          try {
+            await this.sessionRecorder.recordingStore.deleteRecording(recordingDetails.id);
+            if (this.selectedRecording?.id === recordingDetails.id) {
+              this.selectedRecording = null;
+              if (this.videoObjectUrl) URL.revokeObjectURL(this.videoObjectUrl);
+              document.getElementById('recording-preview').pause();
+              document.getElementById('recording-preview').removeAttribute('src');
+              document.getElementById('recording-result').hidden = true;
+            }
+            await this.loadSavedRecordings();
+          } catch {
+            document.getElementById('recording-status').textContent =
+              'Could not remove that recording. Try again.';
+          }
+        };
+        recordingHistoryRow.append(openRecordingButton, deleteRecordingButton);
+        recordingHistoryList.append(recordingHistoryRow);
       }
-      if (!this.selected && !this.recorder.active && sessions[0]) await this.select(sessions[0]);
-    } catch { /* Recording can still run with the bounded in-memory fallback. */ }
+      if (!this.selectedRecording && !this.sessionRecorder.active && savedRecordings[0])
+        await this.selectRecording(savedRecordings[0]);
+    } catch {
+      /* Recording can still run with the bounded in-memory fallback. */
+    }
   }
-  async select(meta) {
-    if (this.recorder.active || this.exporting) return;
-    const selection = this.selection = (this.selection || 0) + 1, blob = await this.recorder.store.video(meta); if (selection !== this.selection) return;
-    this.selected = meta; if (this.videoURL) URL.revokeObjectURL(this.videoURL); if (this.timelapseURL) URL.revokeObjectURL(this.timelapseURL);
-    this.videoURL = URL.createObjectURL(blob);
-    const download = document.getElementById('download-recording'); download.href = this.videoURL; download.download = recordingFilename(meta); download.textContent = `Download ${meta.audio ? 'voice + canvas' : 'canvas video'}`;
-    const video = document.getElementById('recording-preview'); video.pause(); video.src = this.videoURL; video.hidden = true;
-    document.getElementById('recording-result').hidden = false; document.getElementById('download-timelapse').hidden = true; document.getElementById('make-timelapse').hidden = !(meta.counts?.frame);
-    document.getElementById('recording-status').textContent = `${recordingClock(meta.duration || 0)} · ${meta.state === 'recording' ? 'Recovered from this device' : 'Saved on this device'}${this.recorder.error ? ' · ' + this.recorder.error : ''}`;
+  async selectRecording(recordingDetails) {
+    if (this.sessionRecorder.active || this.timelapseAbortController) return;
+    const selectionRequestId = (this.selectionRequestId = (this.selectionRequestId || 0) + 1);
+    const recordingVideo =
+      await this.sessionRecorder.recordingStore.getRecordingVideo(recordingDetails);
+    if (selectionRequestId !== this.selectionRequestId) return;
+    this.selectedRecording = recordingDetails;
+    if (this.videoObjectUrl) URL.revokeObjectURL(this.videoObjectUrl);
+    if (this.timelapseObjectUrl) URL.revokeObjectURL(this.timelapseObjectUrl);
+    this.videoObjectUrl = URL.createObjectURL(recordingVideo);
+    const videoDownloadLink = document.getElementById('download-recording');
+    videoDownloadLink.href = this.videoObjectUrl;
+    videoDownloadLink.download = recordingFilename(recordingDetails);
+    videoDownloadLink.textContent = `Download ${recordingDetails.audio ? 'voice + canvas' : 'canvas video'}`;
+    const previewVideo = document.getElementById('recording-preview');
+    previewVideo.pause();
+    previewVideo.src = this.videoObjectUrl;
+    previewVideo.hidden = true;
+    document.getElementById('recording-result').hidden = false;
+    document.getElementById('download-timelapse').hidden = true;
+    document.getElementById('make-timelapse').hidden = !recordingDetails.counts?.frame;
+    document.getElementById('recording-status').textContent =
+      `${recordingClock(recordingDetails.duration || 0)} · ${recordingDetails.state === 'recording' ? 'Recovered from this device' : 'Saved on this device'}${this.sessionRecorder.recordingError ? ' · ' + this.sessionRecorder.recordingError : ''}`;
   }
-  async exportTimelapse() {
-    if (!this.selected || this.exporting || this.recorder.active) return;
-    this.exporting = new AbortController(); this.button.disabled = true; const button = document.getElementById('make-timelapse'), cancel = document.getElementById('cancel-timelapse'); cancel.hidden = false; button.disabled = true;
+  async exportTimelapseVideo() {
+    if (!this.selectedRecording || this.timelapseAbortController || this.sessionRecorder.active)
+      return;
+    this.timelapseAbortController = new AbortController();
+    this.recordButton.disabled = true;
+    const timelapseButton = document.getElementById('make-timelapse');
+    const cancelExportButton = document.getElementById('cancel-timelapse');
+    cancelExportButton.hidden = false;
+    timelapseButton.disabled = true;
     try {
-      const result = await this.recorder.timelapse(this.selected, { signal: this.exporting.signal, onProgress: p => { button.textContent = `Creating 8× · ${Math.round(p * 100)}%`; } });
-      if (this.timelapseURL) URL.revokeObjectURL(this.timelapseURL); this.timelapseURL = URL.createObjectURL(result.blob);
-      const link = document.getElementById('download-timelapse'); link.href = this.timelapseURL; link.download = recordingFilename({ ...this.selected, mime: result.mime }, '-8x'); link.hidden = false;
-      button.hidden = true;
-    } catch (error) { if (error.name !== 'AbortError') document.getElementById('recording-status').textContent = error.message; }
-    finally { this.exporting = null; this.button.disabled = !this.supported; button.disabled = false; button.textContent = 'Create silent 8× timelapse'; cancel.hidden = true; }
+      const timelapseResult = await this.sessionRecorder.createTimelapseVideo(
+        this.selectedRecording,
+        {
+          signal: this.timelapseAbortController.signal,
+          onProgress: (progress) => {
+            timelapseButton.textContent = `Creating 8× · ${Math.round(progress * 100)}%`;
+          },
+        },
+      );
+      if (this.timelapseObjectUrl) URL.revokeObjectURL(this.timelapseObjectUrl);
+      this.timelapseObjectUrl = URL.createObjectURL(timelapseResult.blob);
+      const link = document.getElementById('download-timelapse');
+      link.href = this.timelapseObjectUrl;
+      link.download = recordingFilename(
+        {
+          ...this.selectedRecording,
+          mime: timelapseResult.mime,
+        },
+        '-8x',
+      );
+      link.hidden = false;
+      timelapseButton.hidden = true;
+    } catch (error) {
+      if (error.name !== 'AbortError')
+        document.getElementById('recording-status').textContent = error.message;
+    } finally {
+      this.timelapseAbortController = null;
+      this.recordButton.disabled = !this.isRecordingSupported;
+      timelapseButton.disabled = false;
+      timelapseButton.textContent = 'Create silent 8× timelapse';
+      cancelExportButton.hidden = true;
+    }
   }
 }

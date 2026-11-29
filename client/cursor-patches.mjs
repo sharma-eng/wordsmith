@@ -5,14 +5,31 @@ import { applyFreeformDecision, validateFreeformDrawing } from './freeform.mjs';
 // Repeated identical scopes are no-ops even if their live geometry improved.
 export function rebaseMainDecision(raw, baseline, current) {
   if (!raw || raw.action !== 'update') return applyFreeformDecision(raw, current);
-  const previous = new Map((baseline?.drawings || []).map(d => [d.id, d]));
-  const drawings = (raw.drawings || []).map(validateFreeformDrawing).filter(d => JSON.stringify(d) !== JSON.stringify(previous.get(d.id)));
-  return applyFreeformDecision({ ...raw, title: raw.title === baseline?.title ? current?.title || raw.title : raw.title, drawings }, current);
+  const previous = new Map((baseline?.drawings || []).map((d) => [d.id, d]));
+  const drawings = (raw.drawings || [])
+    .map(validateFreeformDrawing)
+    .filter((d) => JSON.stringify(d) !== JSON.stringify(previous.get(d.id)));
+  return applyFreeformDecision(
+    {
+      ...raw,
+      title: raw.title === baseline?.title ? current?.title || raw.title : raw.title,
+      drawings,
+    },
+    current,
+  );
 }
 export function rebaseMainPreview(preview, current) {
   if (!preview?.scene || preview.action !== 'update') return null;
   const changed = new Set(preview.changedIds || []);
-  const decision = applyFreeformDecision({ action: 'update', title: preview.scene.title,
-    drawings: preview.scene.drawings.filter(d => changed.has(d.id)), remove_ids: [], focus_ids: preview.focusIds || [] }, current);
+  const decision = applyFreeformDecision(
+    {
+      action: 'update',
+      title: preview.scene.title,
+      drawings: preview.scene.drawings.filter((d) => changed.has(d.id)),
+      remove_ids: [],
+      focus_ids: preview.focusIds || [],
+    },
+    current,
+  );
   return decision.action === 'update' ? decision : null;
 }
