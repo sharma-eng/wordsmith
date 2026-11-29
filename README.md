@@ -1,4 +1,4 @@
-# Spoken Canvas
+# Wordsmith
 
 The interface uses React and strict TypeScript. Start with `client/ui/App.tsx` for the layout, the small components alongside it for controls, and `client/canvas-controller.mjs` for the reused drawing and speech workflow. React owns interface state; PixiJS owns canvas frames and retained drawing objects. `useSyncExternalStore` connects them through a small typed view store, with semantic updates batched together. There is no UI kit, router or extra state library. The existing JavaScript rendering, validation, capture and background-painter engines are reused. Two runtime dependencies were added: React and React DOM. TypeScript is a development dependency.
 

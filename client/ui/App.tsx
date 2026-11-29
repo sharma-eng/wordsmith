@@ -143,7 +143,7 @@ export function App() {
       <MicrophoneControls state={state} actions={actions} />
       <footer className="canvas-footer">
         <span className="folio">
-          S / C <span>01</span>
+          W <span>01</span>
         </span>
         <span id="count">{state.visualCount}</span>
         <span id="latency" className="sr-only">

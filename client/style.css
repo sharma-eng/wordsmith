@@ -1404,6 +1404,17 @@ body[data-rich='true'] #follow[aria-pressed='true']:before {
     min-height: 38px;
   }
 }
+@media (max-width: 380px) {
+  .site-header {
+    gap: 6px;
+  }
+  .brand {
+    font-size: 26px;
+  }
+  .header-actions {
+    gap: 4px;
+  }
+}
 
 /* Transcript and real painter activity share one quiet session rail. */
 .site-header {

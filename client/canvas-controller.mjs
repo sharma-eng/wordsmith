@@ -1647,7 +1647,7 @@ export function createCanvasController(ui) {
     const url = URL.createObjectURL(data);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = 'spoken-canvas.svg';
+    anchor.download = 'wordsmith.svg';
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
