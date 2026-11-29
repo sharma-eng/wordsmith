@@ -16,13 +16,16 @@ import { CursorOverlay, drawingCursorPoint } from './cursor-overlay.mjs';
 import { completeObjects } from './scene.mjs';
 import { runVisualRefinement, visualFindingKinds } from './visual-quality.mjs';
 import { currentCanvasTheme, installCanvasTheme, themeCanvasSVG, canvasTheme } from './theme.mjs';
+import { SessionPanel } from './session-panel.mjs';
 
 const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
 const empty = () => ({ title: 'Untitled thought', type: 'flow', nodes: [], edges: [] });
 let activeTheme = currentCanvasTheme();
+const sessionPanel = new SessionPanel();
 let scene = empty(), committed = empty(), layout = 'auto', history = [], sessionKey = '', serverReady = false, connectionSource = 'none', model = 'gpt-4.1-mini';
 let demoTimer = null, storyTimer = null, storyIndex = 0, listening = false, muted = false, acceptingSpeech = false, recognition, speechBase = '', speechActive = false, restarting = null, restartOnEnd = false;
 let modelError = false, connectionBusy = false, connectionAttempt = 0, connectionController = null, connectionFocus = null;
+let canManageModel = true;
 let sampleMode = false, generationStart = 0, firstComponent = false, fitted = { width: 1100, height: 660 }, zoom = 1;
 let panX = 0, panY = 0, drag = null, interpretedTranscript = '', interpretedLayout = 'auto', cameraFollowing = true, manualFrame = null, pixiStage = null;
 let freeformMode = true, cursorOverlay = null, refiner = null, refinementCancelled = false, refinementError = '', mainTouched = new Set();
@@ -161,6 +164,7 @@ function render(next, { remember = false, focusIds = [], partial = false } = {})
 function updateRefinementStatus() {
   if (!refiner) return;
   const status = refiner.snapshot(), active = status.active, pending = refiner.pendingCount;
+  sessionPanel.sync(status, pending);
   const reviewing = [...refinementPhases.values()].some(state => state === 'reviewing');
   $('refinement-status').textContent = refinementError ? 'Visual refinement paused · ' + refinementError : status.paused ? 'Visual refinements paused' : refinementCancelled || status.cancelled ? 'Visual refinements cancelled' : active ? `${active} cursor${active === 1 ? '' : 's'} · ${reviewing ? 'inspecting candidate pixels' : 'drawing and inspecting'}` : status.mainBusy && pending ? 'Main cursor has priority' : pending ? 'Visual refinements queued' : 'No visual refinements running';
   $('pause-refinement').textContent = status.paused || status.cancelled || refinementCancelled ? 'Resume' : 'Pause refinements';
@@ -186,8 +190,8 @@ refiner = new RefinementEngine({
     if (response.visual_review) emitQualityEvent('spoken:refinement-applied', { scope_id, base_version: response.base_version, ...response.visual_review, applied: true });
     return next;
   },
-  onActivity(activity) { if (activity.id) { if (['working', 'progress', 'capturing', 'repairing', 'reviewing'].includes(activity.state)) refinementPhases.set(activity.id, activity.state); else refinementPhases.delete(activity.id); } cursorOverlay.activity(activity); updateRefinementStatus(); },
-  onError(error) { refinementError = error.message || 'The model could not refine this drawing.'; refiner.setPaused(true); updateRefinementStatus(); }
+  onActivity(activity) { if (activity.id) { if (['working', 'progress', 'capturing', 'repairing', 'reviewing'].includes(activity.state)) refinementPhases.set(activity.id, activity.state); else refinementPhases.delete(activity.id); } sessionPanel.background(activity, refiner.snapshot()); cursorOverlay.activity(activity); updateRefinementStatus(); },
+  onError(error, activity) { refinementError = error.message || 'The model could not refine this drawing.'; sessionPanel.update(activity?.id, 'error', refinementError); refiner.setPaused(true); updateRefinementStatus(); }
 });
 function commitMainScopes(next, changedIds, partial) {
   if (latestVisualReview && changedIds.includes(latestVisualReview.scope_id)) { latestVisualReview = null; $('visual-review-details').hidden = true; }
@@ -201,8 +205,9 @@ function commitMainScopes(next, changedIds, partial) {
 
 const engine = new LiveEngine({
   generate: generateScene,
-  onReset() { refiner.reset(); cursorOverlay.clear(); mainTouched.clear(); refinementPhases.clear(); latestVisualReview = null; $('visual-review-details').hidden = true; refinementError = ''; updateRefinementStatus(); },
+  onReset() { refiner.reset(); sessionPanel.reset(); cursorOverlay.clear(); mainTouched.clear(); refinementPhases.clear(); latestVisualReview = null; $('visual-review-details').hidden = true; refinementError = ''; updateRefinementStatus(); },
   onState(state, error) {
+    sessionPanel.main(state, { error: error?.message || '' });
     if (state === 'queued') $('render-status').textContent = engine.active ? 'LISTENING · NEW WORDS QUEUED' : 'MODEL UPDATE QUEUED';
     if (state !== 'queued') document.body.dataset.thinking = String(state === 'generating');
     if (state === 'generating') {
@@ -227,6 +232,7 @@ const engine = new LiveEngine({
     }
   },
   onScene(next, meta) {
+    if (meta.partial) sessionPanel.main('drawing', { label: next.drawings?.find(d => d.id === meta.changedIds?.at(-1))?.label || next.title });
     if (next.type === 'freeform') commitMainScopes(next, meta.changedIds || [], meta.partial);
     render(next, { remember: !meta.partial, focusIds: meta.focusIds, partial: meta.partial });
     if (!firstComponent && next.nodes.length) { firstComponent = true; $('latency').textContent = ((performance.now() - generationStart) / 1000).toFixed(1) + (next.type === 'freeform' ? ' s to first mark' : ' s to first component'); }
@@ -241,9 +247,11 @@ async function generateScene(transcript, signal, onPartial) {
   const layoutChanged = interpretedLayout !== requestedLayout;
   if (!change && !layoutChanged) return { action: 'hold' };
   if (!layoutChanged && change?.type === 'addition' && onlyVocalFillers(change.text)) {
+    sessionPanel.filtered(transcript);
     interpretedTranscript = transcript;
     return { action: 'hold' };
   }
+  sessionPanel.sent(transcript);
   const response = await fetch('/api/scene', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
     transcript, previous: prior, layout: requestedLayout, sessionKey, model, appearance: activeTheme,
     visualProtocol: freeformMode ? 6 : 4, changeStart: change?.start ?? transcript.length, changeType: layoutChanged ? 'presentation' : change.type
@@ -269,6 +277,7 @@ function emitQualityEvent(name, detail) { if (typeof CustomEvent === 'function')
 function displayVisualReview(review, task) {
   const record = refiner.snapshot().scopes.find(r => r.id === task.scope_id);
   if (task.signal.aborted || record?.baseVersion !== task.base_version || !record.workerId) return;
+  sessionPanel.review(task.workerId, review);
   latestVisualReview = review; $('visual-review-details').hidden = false;
   $('visual-review-summary').textContent = review.verdict === 'accept' ? review.changed ? 'Pixel review: candidate accepted' : 'Pixel review: current drawing retained' : review.verdict === 'reject' ? 'Pixel review: candidate rejected' : 'Pixel review: another repair needed';
   $('visual-review-findings').replaceChildren();
@@ -300,6 +309,7 @@ async function generateRefinement(task) {
 
 function updateTranscript() {
   sampleMode = false;
+  sessionPanel.transcript($('transcript').value, { connected: serverReady || !!sessionKey });
   if (!$('transcript').value.trim()) { engine.reset(); interpretedTranscript = ''; committed = empty(); document.body.dataset.thinking = 'false'; render(committed); return; }
   if (modelError) return;
   if (!serverReady && !sessionKey) {
@@ -311,6 +321,7 @@ function updateTranscript() {
   engine.submit($('transcript').value);
 }
 function resetCanvas() {
+  modelError = false; document.body.dataset.model = serverReady || sessionKey ? 'connected' : 'missing';
   cameraFollowing = true; manualFrame = null;
   interpretedTranscript = ''; interpretedLayout = layout; document.body.dataset.thinking = 'false';
   stopDemo(); pauseSpeech(); engine.reset(); sampleMode = false; speechBase = '';
@@ -328,6 +339,7 @@ function showExample(example, animate = false) {
   setExamplesOpen(false); panX = panY = 0;
   stopDemo(); pauseSpeech(); engine.reset(); sampleMode = true; zoom = 1;
   $('transcript').value = example.text; speechBase = example.text;
+  sessionPanel.transcript(example.text, { sample: true, connected: serverReady || !!sessionKey });
   $('render-status').textContent = 'SAMPLE DIAGRAM · NOT LIVE AI'; $('latency').textContent = 'Sample component library';
   $('model-notice').hidden = false; $('model-message').textContent = serverReady || sessionKey ? 'Prepared example. Start speaking to make it your own.' : 'Prepared example. Connect a model to explore your own idea.';
   $('retry').hidden = true;
@@ -391,7 +403,8 @@ function openConnection() {
   $('disconnect').textContent = connectionSource === 'app' ? 'Disconnect app' : connectionSource === 'browser' ? 'Forget this browser' : 'Clear session key';
   $('key').placeholder = serverReady ? 'Saved connection' : 'Your API key';
   $('connect').textContent = serverReady ? 'Test saved connection' : 'Save app connection';
-  (serverReady ? $('connect') : $('key')).focus();
+  updateConnectionPermissions();
+  (canManageModel ? serverReady ? $('connect') : $('key') : $('close-connection')).focus();
 }
 function closeConnection() {
   connectionAttempt++;
@@ -403,6 +416,7 @@ function closeConnection() {
 }
 async function connectModel(event) {
   event?.preventDefault();
+  if (!canManageModel) return;
   if (connectionBusy) return;
   const key = $('key').value.trim(), selectedModel = $('model').value.trim() || 'gpt-4.1-mini';
   if (!key && !serverReady) {
@@ -428,7 +442,7 @@ async function connectModel(event) {
     $('mode').textContent = 'AI connected · ' + liveModelName(); document.body.dataset.model = 'connected';
     setConnectionBusy(false); closeConnection();
     $('model-notice').hidden = false; $('model-notice').dataset.state = 'success';
-    $('model-message').textContent = result.connectionSource === 'app' ? 'Connected. Saved for this private app on all your devices.' : result.remembered ? 'Connected. This browser will remember your model.' : 'Connected to ' + model + '. Start listening or type an idea to generate a diagram.';
+    $('model-message').textContent = result.connectionSource === 'app' ? 'Connected. Saved for this canvas on all your devices.' : result.remembered ? 'Connected. This browser will remember your model.' : 'Connected to ' + model + '. Start listening or type an idea to generate a diagram.';
     $('setup-model').textContent = 'Model settings'; $('retry').hidden = true;
     $('render-status').textContent = sampleMode ? 'MODEL CONNECTED · SAMPLE DIAGRAM DISPLAYED' : 'MODEL CONNECTED · READY TO LISTEN';
     if (!sampleMode && $('transcript').value.trim()) updateTranscript(); else if (!scene.nodes.length) render(empty());
@@ -448,7 +462,7 @@ $('config').addEventListener('click', event => { if (event.target === $('config'
 $('config').addEventListener('keydown', event => {
   if (event.key === 'Escape') { event.preventDefault(); closeConnection(); }
   if (event.key === 'Tab') {
-    const available = ['close-connection', 'key', 'model', 'disconnect', 'connect'].map($).filter(element => !element.disabled);
+    const available = ['close-connection', 'key', 'model', 'disconnect', 'connect', 'owner-signin'].map($).filter(element => element && !element.disabled && !element.hidden && !element.closest?.('[hidden]'));
     const first = available[0], last = available.at(-1);
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -457,6 +471,7 @@ $('config').addEventListener('keydown', event => {
 $('connect').onclick = connectModel;
 $('connection-form').addEventListener('submit', connectModel);
 $('disconnect').onclick = async () => {
+  if (!canManageModel) return;
   engine.reset();
   try {
     const response = await fetch('/api/connection', { method: 'DELETE', credentials: 'same-origin' });
@@ -471,12 +486,12 @@ $('disconnect').onclick = async () => {
   $('setup-model').textContent = 'Connect model'; document.body.dataset.model = serverReady ? 'connected' : 'missing';
 };
 $('retry').onclick = () => { modelError = false; engine.reset(); interpretedTranscript = ''; updateTranscript(); };
-function setTranscriptOpen(open) {
+function setTranscriptOpen(open, { focus = true } = {}) {
   $('transcript-panel').hidden = !open;
   document.body.classList.toggle('transcript-open', open);
   $('toggle-transcript').setAttribute('aria-expanded', String(open));
   $('toggle-transcript').setAttribute('aria-label', open ? 'Close transcript' : 'Open transcript');
-  if (open) { setExamplesOpen(false); $('view-menu').open = false; $('transcript').focus(); }
+  if (open) { setExamplesOpen(false); $('view-menu').open = false; if (focus) $('transcript').focus(); }
   view();
 }
 function setExamplesOpen(open) {
@@ -567,6 +582,7 @@ $('next-frame').onclick = () => { pixiStage.nextExplanationStep(); $('pause-moti
 $('replay-motion').onclick = () => { pixiStage.replayExplanation(); $('pause-motion').textContent = 'Pause motion'; $('pause-motion').setAttribute('aria-pressed', 'false'); };
 
 function setMic() {
+  sessionPanel.microphone(listening, muted);
   document.body.classList.toggle('is-listening', listening);
   $('mic').classList.toggle('listening', listening);
   $('mic').classList.toggle('muted', muted);
@@ -634,7 +650,19 @@ if (Speech) {
   $('status').textContent = 'Try Chrome or Edge for microphone input, or type below.';
 }
 render(scene);
+setTranscriptOpen(window.innerWidth >= 1000, { focus: false });
+function updateConnectionPermissions() {
+  $('connection-key-field').hidden = !canManageModel; $('connection-model-field').hidden = !canManageModel;
+  $('connect').hidden = !canManageModel; $('disconnect').hidden = !canManageModel;
+  $('owner-signin').hidden = canManageModel;
+  if (!canManageModel) {
+    $('connection-intro').textContent = 'Connected for this shared canvas.';
+    $('connection-help').textContent = serverReady ? 'You can draw with the connected model. No API key is needed.' : 'The owner needs to connect a model for this canvas.';
+    $('connection-note').textContent = 'This canvas shares the owner’s model connection and API quota. Connection settings are managed by the owner.';
+  }
+}
 fetch('/api/config', { credentials: 'same-origin' }).then(response => { if (!response.ok) throw Error(); return response.json(); }).then(config => {
+  canManageModel = config.canManageModel !== false;
   serverReady = config.configured; connectionSource = config.connectionSource || (serverReady ? 'server' : 'none'); document.body.dataset.model = sessionKey || serverReady ? 'connected' : 'missing'; model = config.model; $('model').value = model;
   if (config.visual_models) visualModels = { ...visualModels, ...config.visual_models };
   showModelRouting();
@@ -645,13 +673,17 @@ fetch('/api/config', { credentials: 'same-origin' }).then(response => { if (!res
     $('render-status').textContent = serverReady ? 'MODEL READY' : 'MODEL SETUP REQUIRED';
     $('model-notice').hidden = serverReady;
   }
-  $('connection-help').textContent = serverReady ? (connectionSource === 'app' ? 'Your model is saved for this private app on all your devices.' : connectionSource === 'browser' ? 'Your model is remembered on this browser. No key entry needed.' : 'A server model is configured. No key entry needed.') : 'No API key is saved for this app yet. Save it once below to enable all your devices.';
+  $('connection-help').textContent = serverReady ? (connectionSource === 'app' ? 'Your model is saved for this canvas on all your devices.' : connectionSource === 'browser' ? 'Your model is remembered on this browser. No key entry needed.' : 'A server model is configured. No key entry needed.') : 'No API key is saved for this app yet. Save it once below to enable all your devices.';
+  updateConnectionPermissions(); sessionPanel.transcript($('transcript').value, { sample: sampleMode, connected: serverReady || !!sessionKey });
   if (!scene.nodes.length) render(scene);
   if (!sampleMode && $('transcript').value.trim()) updateTranscript();
 }).catch(() => { $('mode').textContent = 'Model service unavailable'; document.body.dataset.model = 'error'; $('model-notice').hidden = false; $('model-message').textContent = 'The model service could not be reached. Reload or try again shortly.'; });
 
 let compactViewport = window.innerWidth < 600;
+let sidebarDesktop = window.innerWidth >= 1000;
 window.addEventListener?.('resize', () => {
+  const nextDesktop = window.innerWidth >= 1000;
+  if (nextDesktop !== sidebarDesktop) { sidebarDesktop = nextDesktop; setTranscriptOpen(nextDesktop, { focus: false }); }
   const compact = window.innerWidth < 600;
   if (compact === compactViewport) { view(); return; }
   compactViewport = compact; manualFrame = null; if (compact && sampleMode) cameraFollowing = true;

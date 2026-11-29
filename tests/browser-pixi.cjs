@@ -78,7 +78,7 @@ const { chromium } = require('playwright');
     await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(100);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await page.screenshot({ path: '/tmp/spoken-pixi-mobile.png' });
-    await page.locator('#toggle-transcript').click(); await page.locator('#clear').click();
+    if (!await page.locator('#transcript').isVisible()) await page.locator('#toggle-transcript').click(); await page.locator('#clear').click();
     await page.waitForFunction(() => document.getElementById('paint').dataset.empty === 'true');
     assert.equal(await page.locator('#paint').getAttribute('data-particles'), '0'); assert.equal(await page.locator('#paint').getAttribute('data-wraps'), '0');
     assert.deepEqual(errors, []);

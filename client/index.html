@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
   <meta name="theme-color" content="#f7f5f0">
   <script src="theme-init.js"></script>
   <title>Spoken — a canvas for thinking out loud</title>
@@ -50,7 +51,7 @@
   <main id="canvas" aria-label="Visual canvas">
     <svg id="visual" viewBox="0 0 1100 660" role="img" aria-label="Live generated diagram" data-empty="true"></svg>
     <svg id="cursor-overlay" aria-hidden="true" hidden></svg>
-    <div id="refinement-controls" class="refinement-controls" hidden><span id="refinement-status" role="status">No visual refinements running</span><button id="pause-refinement" aria-pressed="false">Pause refinements</button><button id="cancel-refinement">Cancel refinements</button><details id="visual-review-details" hidden><summary id="visual-review-summary">Pixel review</summary><div id="visual-review-findings"></div></details></div>
+
     <span id="motion-caption" class="motion-caption" hidden>Illustrative motion</span>
     <div id="illustration-controls" class="illustration-controls" hidden><button id="pause-motion" aria-pressed="false">Pause motion</button><button id="next-frame" hidden>Next step</button><button id="replay-motion" hidden>Replay</button></div>
     <div id="empty-state" class="empty-state">
@@ -68,12 +69,29 @@
     <button id="demo" class="demo-control">Watch a system come to life <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
     <p class="panel-note">Prepared examples. Your own ideas use your connected model.</p>
   </section>
-  <aside id="transcript-panel" class="transcript-drawer" aria-label="Transcript" hidden>
-    <div class="panel-heading"><span class="micro-label">THE WORDS BEHIND THE PICTURE</span><button id="close-transcript" class="icon-control" aria-label="Close transcript"><svg><use href="#i-close"/></svg></button></div>
-    <h2>Thinking, out loud.</h2>
-    <textarea id="transcript" aria-label="Live transcript" placeholder="Start speaking. Your words will appear here.&#10;&#10;Or type a thought to begin." spellcheck="false"></textarea>
-    <div class="transcript-foot"><span>Private to this tab.*</span><button id="clear" class="text-control">Clear canvas</button></div>
-    <p class="panel-note">*Your connected model receives the transcript. Browser speech services may process audio remotely.</p>
+  <aside id="transcript-panel" class="transcript-drawer session-panel" aria-label="Live transcript and painter activity" hidden>
+    <div class="panel-heading"><span class="micro-label">THE LIVE SESSION</span><button id="close-transcript" class="icon-control" aria-label="Close transcript"><svg><use href="#i-close"/></svg></button></div>
+    <div class="session-panel-title"><h2>Words into view.</h2><span id="transcript-source" class="session-source">Mic off</span></div>
+    <section class="session-transcript" aria-label="Your words">
+      <div class="session-section-heading"><label for="transcript">Transcript</label><span id="transcript-delivery" role="status">Waiting for words</span></div>
+      <textarea id="transcript" aria-label="Live transcript" placeholder="Speak freely. Your words appear here.&#10;&#10;You can also type or correct a thought." spellcheck="false"></textarea>
+      <div class="transcript-meta"><span id="transcript-word-count"></span><button id="clear" class="text-control">Clear canvas</button></div>
+      <details id="last-sent-details" class="last-sent" hidden><summary>Last sent to main painter <span id="last-sent-count"></span></summary><p id="last-sent-transcript"></p></details>
+    </section>
+    <section class="session-painters" aria-label="Live painter activity">
+      <div class="session-section-heading"><span>Painters</span><span id="painters-active" role="status">Ready</span></div>
+        <div id="painter-main" class="painter-row painter-main" data-stage="idle" aria-busy="false">
+          <span class="painter-number" aria-hidden="true">01</span><div class="painter-copy"><div class="painter-line"><span class="painter-name">Main painter</span><span id="painter-main-time" class="painter-time" aria-hidden="true"></span></div><span id="painter-main-detail" class="painter-detail">Waiting for your next thought</span></div><span id="painter-main-state" class="painter-state" role="status">Ready</span>
+        </div>
+        <div id="painter-refine-1" class="painter-row painter-refine-1" data-stage="idle" aria-busy="false">
+          <span class="painter-number" aria-hidden="true">02</span><div class="painter-copy"><div class="painter-line"><span class="painter-name">Background painter 1</span><span id="painter-refine-1-time" class="painter-time" aria-hidden="true"></span></div><span id="painter-refine-1-detail" class="painter-detail">Earlier drawings, when needed</span></div><span id="painter-refine-1-state" class="painter-state" role="status">Ready</span>
+        </div>
+        <div id="painter-refine-2" class="painter-row painter-refine-2" data-stage="idle" aria-busy="false">
+          <span class="painter-number" aria-hidden="true">03</span><div class="painter-copy"><div class="painter-line"><span class="painter-name">Background painter 2</span><span id="painter-refine-2-time" class="painter-time" aria-hidden="true"></span></div><span id="painter-refine-2-detail" class="painter-detail">Earlier drawings, when needed</span></div><span id="painter-refine-2-state" class="painter-state" role="status">Ready</span>
+        </div>
+      <div id="refinement-controls" class="refinement-controls" hidden><span id="refinement-status" role="status">No visual refinements running</span><button id="pause-refinement" aria-pressed="false">Pause refinements</button><button id="cancel-refinement">Cancel refinements</button><details id="visual-review-details" hidden><summary id="visual-review-summary">Pixel review</summary><div id="visual-review-findings"></div></details></div>
+    </section>
+    <p class="panel-note session-privacy">This session stays in this tab. Your connected model receives the transcript; browser speech services may process audio remotely.</p>
   </aside>
   <div class="voice-dock">
     <div id="story-controls" class="story-controls" hidden><span id="story-chapter"></span><button id="story-next" class="inline-control"></button></div>
@@ -90,15 +108,16 @@
     <form id="connection-form" class="connection-card">
       <div class="panel-heading"><span class="micro-label">THE CONNECTION</span><button id="close-connection" type="button" class="icon-control" aria-label="Close model settings"><svg><use href="#i-close"/></svg></button></div>
       <h2 id="connection-title">A mind for<br><em>your canvas.</em></h2>
-      <p class="connection-intro">One saved connection. All your devices.</p>
+      <p id="connection-intro" class="connection-intro">One saved connection. All your devices.</p>
       <p id="model-routing" class="model-routing">Live drawing: gpt-6.2-sol. Pixel repair and review: gpt-6.2-astra.</p>
       <p id="connection-help" class="connection-help">Checking model access…</p>
-      <label for="key">OPENAI API KEY<input id="key" name="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Your API key" aria-describedby="connection-feedback"></label>
-      <label for="model">COMPONENT LIBRARY MODEL<input id="model" value="gpt-4.1-mini" aria-describedby="connection-feedback" required></label>
+      <label id="connection-key-field" for="key">OPENAI API KEY<input id="key" name="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Your API key" aria-describedby="connection-feedback"></label>
+      <label id="connection-model-field" for="model">COMPONENT LIBRARY MODEL<input id="model" value="gpt-4.1-mini" aria-describedby="connection-feedback" required></label>
       <div id="connection-feedback" role="status" aria-live="polite" hidden></div>
       <button id="connect" type="submit" class="primary">Save app connection <svg class="arrow-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
       <div class="connection-foot"><button id="disconnect" type="button" class="text-control">Clear session key</button><span>Saved for this app.</span></div>
-      <p class="panel-note">Save your key once for this private app. It is encrypted on the server and works on your other devices. Disconnect app removes that saved connection. API usage is billed to your key’s account.</p>
+      <a id="owner-signin" class="inline-control" href="/signin-with-chatgpt" target="_top" hidden>Owner sign-in</a>
+      <p id="connection-note" class="panel-note">Save your key once for this canvas. It is encrypted on the server and works on your other devices. Disconnect app removes that saved connection. API usage is billed to your key’s account.</p>
     </form>
   </div>
   <script defer src="pixi.js"></script>

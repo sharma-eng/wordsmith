@@ -11,7 +11,8 @@
     "test:living-canvas": "node tests/browser-living-canvas.cjs",
     "test:rich-canvas": "node tests/browser-rich-canvas.cjs",
     "test:pixi": "node tests/browser-pixi.cjs",
-    "test:theme": "node tests/browser-theme.cjs"
+    "test:theme": "node tests/browser-theme.cjs",
+    "test:session": "node tests/browser-session.cjs"
   },
   "dependencies": {
     "pixi.js": "8.23.0"

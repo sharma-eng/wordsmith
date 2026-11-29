@@ -98,18 +98,23 @@ CATALOG:
 Use variant=default outside charts and algorithms. A tentative illustration has state=proposed and stays still. Paused is explicitly stopped. Check that each special scene has its matching illustration kind and all required fields. For a decorator wrapping a handler, keep the existing wrap behavior; it does not require an algorithm trace or made-up input. Every number and relationship must remain grounded in the conversation. Keep the smallest useful update and ignore filler with hold.`;
 
 function json(value, status = 200, extraHeaders = {}) {
-  return new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extraHeaders } });
+  return new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex, nofollow, noarchive', ...extraHeaders } });
 }
 
 export async function handleRequest(request, env = {}, fetcher = fetch, files = {}) {
   const url = new URL(request.url);
+  // Sites supplies the verified identity headers. Link visitors share the
+  // saved model/quota; changing that connection remains an owner operation.
+  const ownerEmail = typeof env.CANVAS_OWNER_EMAIL === 'string' ? env.CANVAS_OWNER_EMAIL.trim().toLowerCase() : '';
+  const canManageModel = !ownerEmail || request.headers.get('oai-authenticated-user-email')?.trim().toLowerCase() === ownerEmail;
+  if (url.pathname === '/api/connection' && ['POST', 'DELETE'].includes(request.method) && !canManageModel) return json({ error: 'Only the canvas owner can change the shared model connection.' }, 403);
   if (url.pathname.startsWith('/api/') && request.headers.get('Origin') && request.headers.get('Origin') !== url.origin) return json({ error: 'Request origin is not allowed.' }, 403);
   let remembered = null, appState = { available: false, initialized: false, connection: null };
   if (url.pathname.startsWith('/api/')) {
     remembered = await readRememberedConnection(request, env);
     try { appState = await readAppConnection(request, env); }
     catch { return json({ error: 'The saved app connection is temporarily unavailable. Please try again.', code: 'APP_CONNECTION_UNAVAILABLE' }, 503); }
-    if (!env.OPENAI_API_KEY && appState.available && !appState.initialized && remembered) {
+    if (canManageModel && !env.OPENAI_API_KEY && appState.available && !appState.initialized && remembered) {
       try {
         await saveAppConnection(request, env, remembered.key, remembered.model);
         appState = { available: true, initialized: true, connection: remembered };
@@ -123,7 +128,7 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
     else if (remembered && !env.OPENAI_API_KEY) {
       try { headers['Set-Cookie'] = await rememberConnection(request, env, remembered.key, remembered.model); } catch {}
     }
-    return json({ configured: Boolean(env.OPENAI_API_KEY || activeConnection), provider: 'OpenAI', model: env.OPENAI_API_KEY ? env.OPENAI_MODEL || 'gpt-4.1-mini' : activeConnection?.model || 'gpt-4.1-mini', visual_models: visualModelRoutes(env), visual_review: 'scoped-pixels', connectionSource: env.OPENAI_API_KEY ? 'server' : activeConnection ? appState.available ? 'app' : 'browser' : 'none', rememberingEnabled: Boolean(env.OPENAI_API_KEY || env.CANVAS_COOKIE_SECRET), appStorageReady: appState.available, setupRequired: !env.OPENAI_API_KEY && !activeConnection }, 200, headers);
+    return json({ configured: Boolean(env.OPENAI_API_KEY || activeConnection), canManageModel, provider: 'OpenAI', model: env.OPENAI_API_KEY ? env.OPENAI_MODEL || 'gpt-4.1-mini' : activeConnection?.model || 'gpt-4.1-mini', visual_models: visualModelRoutes(env), visual_review: 'scoped-pixels', connectionSource: env.OPENAI_API_KEY ? 'server' : activeConnection ? appState.available ? 'app' : 'browser' : 'none', rememberingEnabled: Boolean(env.OPENAI_API_KEY || env.CANVAS_COOKIE_SECRET), appStorageReady: appState.available, setupRequired: !env.OPENAI_API_KEY && !activeConnection }, 200, headers);
   }
   if (url.pathname === '/api/connection' && request.method === 'DELETE') {
     if (request.headers.get('Origin') && request.headers.get('Origin') !== url.origin) return json({ error: 'Request origin is not allowed.' }, 403);
@@ -153,7 +158,7 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
     } catch { return json({ error: 'Invalid request body.' }, 400); }
     if (!body || typeof body !== 'object' || Array.isArray(body) || (!connectionCheck && (typeof body.transcript !== 'string' || !body.transcript.trim()))) return json({ error: 'A transcript is required.' }, 400);
     if (!connectionCheck && body.transcript.length > 24000) return json({ error: 'This session is full. Export the diagram, then start a new session.' }, 413);
-    const suppliedKeyAllowed = connectionCheck || !appState.available || !appState.initialized;
+    const suppliedKeyAllowed = canManageModel && (connectionCheck || !appState.available || !appState.initialized);
     const key = env.OPENAI_API_KEY || (connectionCheck && typeof body.sessionKey === 'string' && body.sessionKey.trim() ? body.sessionKey.trim() : activeConnection?.key) || (suppliedKeyAllowed && typeof body.sessionKey === 'string' ? body.sessionKey.trim() : '');
     if (!key) return json({ error: 'Connect an OpenAI model to interpret your speech. No model API credential is configured.', code: 'MODEL_NOT_CONFIGURED' }, 503);
     if (key.length > 512) return json({ error: 'Invalid API credential.' }, 400);
@@ -243,7 +248,7 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
     }
     const connectionHeaders = {};
     // Existing open tabs can migrate their verified in-memory key without re-entry.
-    if (!env.OPENAI_API_KEY && appState.available && !appState.initialized) {
+    if (canManageModel && !env.OPENAI_API_KEY && appState.available && !appState.initialized) {
       try { await saveAppConnection(request, env, key, model); } catch { /* The live stream can continue if storage is temporarily unavailable. */ }
     } else if (!env.OPENAI_API_KEY && !appState.available && !remembered && env.CANVAS_COOKIE_SECRET) {
       try { connectionHeaders['Set-Cookie'] = await rememberConnection(request, env, key, model); } catch { /* Keep the live diagram working if persistence is temporarily unavailable. */ }
@@ -258,6 +263,7 @@ export async function handleRequest(request, env = {}, fetcher = fetch, files = 
   return new Response(request.method === 'HEAD' ? null : payload, { headers: {
     'Content-Type': file.type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
+    'X-Robots-Tag': 'noindex, nofollow, noarchive',
     'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'"
   } });
 }
