@@ -2,7 +2,7 @@
 
 This project values code that reads like a clear explanation of the work.
 
-The interface uses strict TypeScript and small React components. Reuse the existing scene, speech, capture and coordination engines. Keep animation and retained drawing objects outside React's render cycle. Use the built-in React subscription hook and the existing small view store; add dependencies only for a concrete need.
+Application, server and build code use strict TypeScript; the interface uses small React components. Reuse the scene, speech, capture and coordination engines. Keep animation and retained drawing objects outside React's render cycle. Use the built-in React subscription hook and the small view store; add dependencies only for a concrete need. Put shared scene and painter contracts in `shared/` and use type-only imports for them. Keep browser and server APIs typed, and preserve validation at untrusted inputs. Do not disable type checking to silence errors.
 
 - Use natural names that describe purpose: `currentScene`, `backgroundPainters`, `microphoneStream` and `getElement`.
 - Use `is`, `has`, `can` or `should` for boolean names, and include units where they matter.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { recordingClock } from '../session-recorder.mjs';
+import { recordingClock } from '../session-recorder.ts';
 import type { ControlProps } from './CanvasControls.tsx';
 import type { CanvasActions, RecordingView, SessionView } from './types.ts';
 import { Icon } from './components.tsx';

@@ -2,21 +2,24 @@
   "name": "wordsmith",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
-    "build": "node scripts/build.mjs",
-    "test": "node --test tests/*.test.mjs",
-    "test:browser": "node tests/browser-connect.cjs",
-    "test:remember": "node tests/browser-remember.cjs",
-    "test:app-connection": "node tests/browser-app-connection.cjs",
-    "test:living-canvas": "node tests/browser-living-canvas.cjs",
-    "test:rich-canvas": "node tests/browser-rich-canvas.cjs",
-    "test:pixi": "node tests/browser-pixi.cjs",
-    "test:theme": "node tests/browser-theme.cjs",
-    "test:session": "node tests/browser-session.cjs",
+    "build": "node scripts/build.ts",
+    "test": "node --test tests/*.test.ts",
+    "test:browser": "node tests/browser-connect.cts",
+    "test:remember": "node tests/browser-remember.cts",
+    "test:app-connection": "node tests/browser-app-connection.cts",
+    "test:living-canvas": "node tests/browser-living-canvas.cts",
+    "test:rich-canvas": "node tests/browser-rich-canvas.cts",
+    "test:pixi": "node tests/browser-pixi.cts",
+    "test:theme": "node tests/browser-theme.cts",
+    "test:session": "node tests/browser-session.cts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
-    "test:react": "node tests/browser-react.cjs"
+    "test:react": "node tests/browser-react.cts"
   },
   "dependencies": {
     "pixi.js": "8.23.0",
@@ -24,6 +27,7 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@types/node": "24.19.4",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",

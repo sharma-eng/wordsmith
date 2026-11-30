@@ -1,4 +1,4 @@
-import { SessionRecorder, recordingClock, recordingFilename } from './session-recorder.mjs';
+import { SessionRecorder, recordingClock, recordingFilename } from './session-recorder.ts';
 import type { UiStore } from './ui/store.ts';
 import type {
   RecorderUpdate,

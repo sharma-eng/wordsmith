@@ -5,18 +5,15 @@
     "moduleResolution": "Bundler",
     "jsx": "react-jsx",
     "strict": true,
+    "noUnusedLocals": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
     "noEmit": true,
-    "allowJs": true,
-    "checkJs": false,
+    "allowJs": false,
     "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["react", "react-dom"]
+    "types": ["react", "react-dom", "node"]
   },
-  "include": [
-    "client/main.tsx",
-    "client/ui/**/*.ts",
-    "client/ui/**/*.tsx",
-    "client/*-controller.ts"
-  ]
+  "include": ["client/**/*.ts", "client/**/*.tsx", "worker/**/*.ts", "scripts/**/*.ts"]
 }

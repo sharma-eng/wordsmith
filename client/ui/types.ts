@@ -22,6 +22,7 @@ export interface SessionView {
 export interface RecordingDetails {
   id: string;
   created: number;
+  ended?: number;
   title: string;
   mime: string;
   audio: boolean;
@@ -157,5 +158,5 @@ export interface SessionRecorderOptions {
   getTitle: () => string;
   getTheme: () => string;
   onState?: (update: RecorderUpdate) => void;
-  store?: import('../recording-store.mjs').RecordingStore;
+  store?: import('../recording-store.ts').RecordingStore;
 }

@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useState, useSyncExternalStore } from 'react';
-import { createCanvasController } from '../canvas-controller.mjs';
+import { createCanvasController } from '../canvas-controller.ts';
 import { createUiStore, type UiState } from './store.ts';
 import type { CanvasActions } from './types.ts';
 import { Header, ExamplesPanel, MicrophoneControls, type ControlProps } from './CanvasControls.tsx';

@@ -1,4 +1,4 @@
-import { preparedExamples } from '../prepared-examples.mjs';
+import { preparedExamples } from '../prepared-examples.ts';
 import type { UiState } from './store.ts';
 import type { CanvasActions } from './types.ts';
 import { Icon } from './components.tsx';
