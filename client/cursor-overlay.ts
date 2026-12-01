@@ -221,8 +221,10 @@ export class CursorOverlay {
     const rect = this.host.getBoundingClientRect?.();
     const scale = box.width / Math.max(1, rect?.width || 1200);
     const mode = this.theme || currentCanvasTheme();
+    // The main painter is already working before the first drawing arrives.
+    const canShowCursors = this.scene?.type === 'freeform' || !this.scene?.nodes.length;
     let hasMovingCursor = false;
-    if (this.scene?.type === 'freeform') {
+    if (canShowCursors) {
       for (const [id, entry] of this.entries) {
         let record = this.cursors.get(id);
         if (!record) {
@@ -233,7 +235,7 @@ export class CursorOverlay {
       }
     }
     for (const [id, record] of this.cursors) {
-      const isActive = this.entries.has(id) && this.scene?.type === 'freeform';
+      const isActive = this.entries.has(id) && canShowCursors;
       const drawing = this.scene?.drawings?.find((scope) => scope.id === record.entry.scopeId);
       const target = isActive ? record.entry.point || drawingCursorPoint(drawing) : record.point;
       const positionBlend = shouldAnimate
@@ -260,7 +262,7 @@ export class CursorOverlay {
       if (isActive || record.opacity > 0.015) hasMovingCursor = true;
     }
     const hasCompletion = this.paintCompletions(now, mode, scale, hasReducedMotion, shouldAnimate);
-    const isVisible = this.scene?.type === 'freeform' && (this.cursors.size > 0 || hasCompletion);
+    const isVisible = (canShowCursors && this.cursors.size > 0) || hasCompletion;
     if (isVisible) this.svg.removeAttribute?.('hidden');
     else this.svg.setAttribute('hidden', '');
     if (shouldAnimate && (hasMovingCursor || hasCompletion)) this.requestFrame();

@@ -290,6 +290,22 @@ test('the no-RAF fallback stays legible in both themes and clears synchronously'
   }
 });
 
+test('the active main painter appears before the first freeform primitive arrives', () => {
+  const fixture = presenceFixture();
+  try {
+    fixture.overlay.setScene({ title: '', type: 'flow', nodes: [], edges: [] });
+    fixture.overlay.activity({ id: 'main', state: 'composing' });
+    fixture.advance(240);
+    assert.equal(fixture.svg.hasAttribute('hidden'), false);
+    assert.equal(fixture.get('main').getAttribute('data-cursor-active'), 'true');
+    assert.ok(Number(fixture.get('main').getAttribute('opacity')) > 0.8);
+    fixture.overlay.clear();
+    assert.equal(fixture.svg.hasAttribute('hidden'), true);
+  } finally {
+    fixture.dispose();
+  }
+});
+
 test('coincident painter chips keep stable separate lanes and the main painter stays on top', () => {
   const fixture = presenceFixture();
   try {
