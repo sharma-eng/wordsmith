@@ -53,16 +53,16 @@ interface TranscriptionTransport {
   resolveDrain?: () => void;
   rejectReady?: (error: Error) => void;
   resolveReady?: () => void;
-  readySettled: boolean;
-  remoteReady: boolean;
-  started: boolean;
-  stopping: boolean;
-  cleaned: boolean;
+  isReadySettled: boolean;
+  isRemoteReady: boolean;
+  hasStarted: boolean;
+  isStopping: boolean;
+  isCleaned: boolean;
   noiseFloor: number;
   lastVoiceAt: number;
   turnStartedAt: number;
   audioBufferStartedAt: number;
-  audioBufferOpen: boolean;
+  isAudioBufferOpen: boolean;
   hasSpeechSinceCommit: boolean;
   awaitingCommitAcks: number;
   committedItems: Set<string>;
@@ -122,9 +122,9 @@ export class RealtimeTranscription {
   private current: TranscriptionTransport | null = null;
   private config = normalizeTranscriptionConfig({});
   private epoch = 0;
-  private wanted = false;
-  private muted = false;
-  private disposed = false;
+  private isListeningRequested = false;
+  private isMuted = false;
+  private isDisposed = false;
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private connecting: Promise<void> | null = null;
@@ -135,8 +135,8 @@ export class RealtimeTranscription {
   }
 
   async start(config: TranscriptionConfig): Promise<void> {
-    if (this.disposed) throw abortError();
-    if (this.wanted) return this.connecting || undefined;
+    if (this.isDisposed) throw abortError();
+    if (this.isListeningRequested) return this.connecting || undefined;
     if (!this.options.createPeerConnection && !globalThis.RTCPeerConnection) {
       const error = Error(
         'Live transcription needs a current browser with WebRTC. You can still type your thought.',
@@ -148,7 +148,7 @@ export class RealtimeTranscription {
     this.ledger.clear();
     this.lastSnapshot = '';
     this.reconnectAttempts = 0;
-    this.wanted = true;
+    this.isListeningRequested = true;
     this.publishTranscript();
     this.emit({ status: 'connecting' });
     const connecting = this.connect();
@@ -156,9 +156,13 @@ export class RealtimeTranscription {
     try {
       await connecting;
     } catch (error) {
-      if (!this.wanted || this.disposed || (error instanceof Error && error.name === 'AbortError'))
+      if (
+        !this.isListeningRequested ||
+        this.isDisposed ||
+        (error instanceof Error && error.name === 'AbortError')
+      )
         return;
-      this.wanted = false;
+      this.isListeningRequested = false;
       if (this.current) this.cleanup(this.current);
       this.emit({ status: 'error', error: speechError(error) });
       throw error;
@@ -170,7 +174,7 @@ export class RealtimeTranscription {
   updateConfig(config: TranscriptionConfig): void {
     this.config = normalizeTranscriptionConfig(config);
     const session = this.current;
-    if (session?.started && session.channel?.readyState === 'open')
+    if (session?.hasStarted && session.channel?.readyState === 'open')
       session.channel.send(
         JSON.stringify({
           type: 'session.update',
@@ -179,38 +183,38 @@ export class RealtimeTranscription {
       );
   }
 
-  setMuted(muted: boolean): void {
-    if (this.disposed || muted === this.muted) return;
-    this.muted = muted;
+  setMuted(isMuted: boolean): void {
+    if (this.isDisposed || isMuted === this.isMuted) return;
+    this.isMuted = isMuted;
     const session = this.current;
-    for (const track of session?.lease?.stream.getAudioTracks() || []) track.enabled = !muted;
+    for (const track of session?.lease?.stream.getAudioTracks() || []) track.enabled = !isMuted;
     if (!session) {
-      if (muted) {
+      if (isMuted) {
         this.cancelReconnect();
-        if (this.wanted) this.emit({ status: 'muted', level: 0 });
-      } else if (this.wanted && !this.connecting) {
+        if (this.isListeningRequested) this.emit({ status: 'muted', level: 0 });
+      } else if (this.isListeningRequested && !this.connecting) {
         this.reconnectAttempts = 0;
         this.scheduleReconnect();
       }
       return;
     }
-    if (!session?.started || session.stopping) return;
-    if (muted) {
+    if (!session?.hasStarted || session.isStopping) return;
+    if (isMuted) {
       session.allowedWhileMuted = new Set(session.seenItems);
       this.commitSpeech(session, true);
-      session.audioBufferOpen = false;
+      session.isAudioBufferOpen = false;
     } else {
       session.lastVoiceAt = this.now();
       session.turnStartedAt = this.now();
       session.audioBufferStartedAt = this.now();
-      session.audioBufferOpen = true;
+      session.isAudioBufferOpen = true;
     }
-    this.emit({ status: muted ? 'muted' : 'listening', level: 0 });
+    this.emit({ status: isMuted ? 'muted' : 'listening', level: 0 });
   }
 
   async stop({ drain = true }: { drain?: boolean } = {}): Promise<void> {
-    if (this.disposed) return;
-    this.wanted = false;
+    if (this.isDisposed) return;
+    this.isListeningRequested = false;
     this.cancelReconnect();
     const session = this.current;
     if (!session) {
@@ -219,8 +223,8 @@ export class RealtimeTranscription {
       this.emit({ status: 'idle' });
       return;
     }
-    if (session.stopping) return;
-    session.stopping = true;
+    if (session.isStopping) return;
+    session.isStopping = true;
     session.allowedWhileMuted = new Set(session.seenItems);
     for (const track of session.lease?.stream.getAudioTracks() || []) track.enabled = false;
     // These HTTP operations are finished in an active transport; abort also
@@ -230,9 +234,9 @@ export class RealtimeTranscription {
     clearTimeout(session.disconnectedTimeout);
     clearInterval(session.poll);
     this.emit({ status: 'stopping', level: 0 });
-    if (drain && session.started && session.channel?.readyState === 'open') {
+    if (drain && session.hasStarted && session.channel?.readyState === 'open') {
       this.commitSpeech(session, true);
-      session.audioBufferOpen = false;
+      session.isAudioBufferOpen = false;
       if (session.awaitingCommitAcks || this.ledger.hasPending)
         await new Promise<void>((resolve) => {
           session.resolveDrain = resolve;
@@ -247,9 +251,9 @@ export class RealtimeTranscription {
   }
 
   dispose(): void {
-    if (this.disposed) return;
-    this.disposed = true;
-    this.wanted = false;
+    if (this.isDisposed) return;
+    this.isDisposed = true;
+    this.isListeningRequested = false;
     this.cancelReconnect();
     if (this.current) this.cleanup(this.current);
     this.epoch++;
@@ -260,11 +264,11 @@ export class RealtimeTranscription {
   }
 
   private emit(state: TranscriptionState): void {
-    if (!this.disposed) this.options.onState(state);
+    if (!this.isDisposed) this.options.onState(state);
   }
 
   private publishTranscript(): void {
-    if (this.disposed) return;
+    if (this.isDisposed) return;
     const snapshot = this.ledger.snapshot(this.now());
     const signature = JSON.stringify(snapshot);
     if (signature === this.lastSnapshot) return;
@@ -274,7 +278,10 @@ export class RealtimeTranscription {
 
   private isCurrent(session: TranscriptionTransport): boolean {
     return (
-      !this.disposed && !session.cleaned && this.current === session && session.epoch === this.epoch
+      !this.isDisposed &&
+      !session.isCleaned &&
+      this.current === session &&
+      session.epoch === this.epoch
     );
   }
 
@@ -295,16 +302,16 @@ export class RealtimeTranscription {
       epoch: ++this.epoch,
       abort: new AbortController(),
       context: this.makeAudioContext(),
-      readySettled: false,
-      remoteReady: false,
-      started: false,
-      stopping: false,
-      cleaned: false,
+      isReadySettled: false,
+      isRemoteReady: false,
+      hasStarted: false,
+      isStopping: false,
+      isCleaned: false,
       noiseFloor: 0.003,
       lastVoiceAt: this.now(),
       turnStartedAt: this.now(),
       audioBufferStartedAt: this.now(),
-      audioBufferOpen: false,
+      isAudioBufferOpen: false,
       hasSpeechSinceCommit: false,
       awaitingCommitAcks: 0,
       committedItems: new Set(),
@@ -333,7 +340,7 @@ export class RealtimeTranscription {
     for (const track of tracks) {
       track.enabled = false;
       track.addEventListener('ended', () => {
-        if (this.isCurrent(session) && !session.stopping)
+        if (this.isCurrent(session) && !session.isStopping)
           this.transportFailed(session, Error('The microphone disconnected.'), false);
       });
     }
@@ -362,15 +369,15 @@ export class RealtimeTranscription {
       }
     });
     channel.addEventListener('close', () => {
-      if (this.isCurrent(session) && !session.stopping)
+      if (this.isCurrent(session) && !session.isStopping)
         this.transportFailed(session, Error('The speech connection closed.'));
     });
     channel.addEventListener('error', () => {
-      if (this.isCurrent(session) && !session.stopping)
+      if (this.isCurrent(session) && !session.isStopping)
         this.transportFailed(session, Error('The speech connection was interrupted.'));
     });
     peer.addEventListener('connectionstatechange', () => {
-      if (!this.isCurrent(session) || session.stopping) return;
+      if (!this.isCurrent(session) || session.isStopping) return;
       if (peer.connectionState === 'failed' || peer.connectionState === 'closed')
         this.transportFailed(session, Error('The speech connection was interrupted.'));
       else if (peer.connectionState === 'disconnected') {
@@ -420,15 +427,15 @@ export class RealtimeTranscription {
       peer.setRemoteDescription({ type: 'answer', sdp: answer }),
       session.abort.signal,
     );
-    session.remoteReady = true;
+    session.isRemoteReady = true;
     this.checkReady(session);
     await abortable(ready, session.abort.signal);
-    if (!this.isCurrent(session) || !this.wanted) throw abortError();
+    if (!this.isCurrent(session) || !this.isListeningRequested) throw abortError();
     clearTimeout(session.timeout);
-    session.started = true;
+    session.hasStarted = true;
     session.audioBufferStartedAt = this.now();
-    session.audioBufferOpen = !this.muted;
-    for (const track of tracks) track.enabled = !this.muted;
+    session.isAudioBufferOpen = !this.isMuted;
+    for (const track of tracks) track.enabled = !this.isMuted;
     try {
       if (session.context) {
         session.source = session.context.createMediaStreamSource(lease.stream);
@@ -444,26 +451,26 @@ export class RealtimeTranscription {
       session.analyser = undefined;
     }
     session.poll = setInterval(() => this.poll(session), this.options.pollingMilliseconds ?? 100);
-    this.emit({ status: this.muted ? 'muted' : 'listening' });
+    this.emit({ status: this.isMuted ? 'muted' : 'listening' });
   }
 
   private checkReady(session: TranscriptionTransport): void {
     if (
       !this.isCurrent(session) ||
-      session.readySettled ||
-      !session.remoteReady ||
+      session.isReadySettled ||
+      !session.isRemoteReady ||
       session.channel?.readyState !== 'open'
     )
       return;
-    session.readySettled = true;
+    session.isReadySettled = true;
     session.resolveReady?.();
   }
 
   private poll(session: TranscriptionTransport): void {
-    if (!this.isCurrent(session) || !session.started || session.stopping) return;
+    if (!this.isCurrent(session) || !session.hasStarted || session.isStopping) return;
     const now = this.now();
     let rms = 0;
-    if (!this.muted && session.analyser && session.samples) {
+    if (!this.isMuted && session.analyser && session.samples) {
       try {
         session.analyser.getFloatTimeDomainData(session.samples);
       } catch {
@@ -479,22 +486,22 @@ export class RealtimeTranscription {
         session.lastVoiceAt = now;
       } else session.noiseFloor = session.noiseFloor * 0.95 + rms * 0.05;
     }
-    const boundedProbe = session.audioBufferOpen && now - session.audioBufferStartedAt >= 8000;
+    const boundedProbe = session.isAudioBufferOpen && now - session.audioBufferStartedAt >= 8000;
     if (
-      !this.muted &&
+      !this.isMuted &&
       (boundedProbe ||
         (session.hasSpeechSinceCommit &&
           (now - session.lastVoiceAt >= 600 || now - session.turnStartedAt >= 8000)))
     )
       this.commitSpeech(session, boundedProbe);
     this.publishTranscript();
-    this.emit({ status: this.muted ? 'muted' : 'listening', level: rms });
+    this.emit({ status: this.isMuted ? 'muted' : 'listening', level: rms });
   }
 
-  private commitSpeech(session: TranscriptionTransport, probeBuffer = false): void {
+  private commitSpeech(session: TranscriptionTransport, shouldProbeBuffer = false): void {
     if (
-      !session.started ||
-      (!session.hasSpeechSinceCommit && !(probeBuffer && session.audioBufferOpen)) ||
+      !session.hasStarted ||
+      (!session.hasSpeechSinceCommit && !(shouldProbeBuffer && session.isAudioBufferOpen)) ||
       this.now() - session.audioBufferStartedAt < 150 ||
       session.channel?.readyState !== 'open'
     )
@@ -507,7 +514,7 @@ export class RealtimeTranscription {
     // instead of waiting forever for either signal. Silence errors do not reset
     // this clock, so they cannot cause a rapid empty-commit retry loop.
     session.audioBufferStartedAt = this.now();
-    session.audioBufferOpen = !this.muted && !session.stopping;
+    session.isAudioBufferOpen = !this.isMuted && !session.isStopping;
     try {
       session.channel.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
     } catch {
@@ -558,10 +565,10 @@ export class RealtimeTranscription {
     }
     const id = typeof event.item_id === 'string' ? event.item_id : '';
     if (!id) return;
-    const restricted = this.muted || session.stopping;
+    const areResultsRestricted = this.isMuted || session.isStopping;
     if (event.type === 'input_audio_buffer.committed') {
-      const expected = session.awaitingCommitAcks > 0;
-      if (restricted && !expected && !session.allowedWhileMuted.has(id)) return;
+      const isExpectedCommit = session.awaitingCommitAcks > 0;
+      if (areResultsRestricted && !isExpectedCommit && !session.allowedWhileMuted.has(id)) return;
       session.awaitingCommitAcks = Math.max(0, session.awaitingCommitAcks - 1);
       session.committedItems.add(id);
       session.allowedWhileMuted.add(id);
@@ -574,7 +581,7 @@ export class RealtimeTranscription {
       return;
     }
     if (!event.type.startsWith('conversation.item.input_audio_transcription.')) return;
-    if (restricted && !session.allowedWhileMuted.has(id)) {
+    if (areResultsRestricted && !session.allowedWhileMuted.has(id)) {
       if (session.awaitingCommitAcks > 0 && session.heldEvents.size < 8) {
         const held = session.heldEvents.get(id) || [];
         if (held.length < 64) held.push(event);
@@ -585,7 +592,7 @@ export class RealtimeTranscription {
     session.seenItems.add(id);
     if (
       event.type.endsWith('.delta') &&
-      !restricted &&
+      !areResultsRestricted &&
       !session.committedItems.has(id) &&
       !session.awaitingCommitAcks
     ) {
@@ -596,7 +603,7 @@ export class RealtimeTranscription {
     if (this.ledger.handle(event, this.now())) this.publishTranscript();
     if (event.type.endsWith('.failed'))
       this.emit({
-        status: this.muted ? 'muted' : 'listening',
+        status: this.isMuted ? 'muted' : 'listening',
         gap: true,
         error: 'One spoken turn could not be transcribed. Repeat it or correct the transcript.',
       });
@@ -604,27 +611,31 @@ export class RealtimeTranscription {
   }
 
   private checkDrained(session: TranscriptionTransport): void {
-    if (session.stopping && !session.awaitingCommitAcks && !this.ledger.hasPending)
+    if (session.isStopping && !session.awaitingCommitAcks && !this.ledger.hasPending)
       session.resolveDrain?.();
   }
 
-  private transportFailed(session: TranscriptionTransport, error: Error, retry = true): void {
+  private transportFailed(session: TranscriptionTransport, error: Error, canRetry = true): void {
     if (!this.isCurrent(session)) return;
-    const mayReconnect =
-      retry && session.started && this.wanted && !this.muted && this.reconnectAttempts < 2;
+    const canReconnect =
+      canRetry &&
+      session.hasStarted &&
+      this.isListeningRequested &&
+      !this.isMuted &&
+      this.reconnectAttempts < 2;
     this.cleanup(session, error);
     this.ledger.discardProvisional();
     this.publishTranscript();
-    if (mayReconnect) {
+    if (canReconnect) {
       this.scheduleReconnect();
     } else {
-      this.wanted = false;
+      this.isListeningRequested = false;
       this.emit({ status: 'error', error: speechError(error), gap: true });
     }
   }
 
   private scheduleReconnect(): void {
-    if (this.disposed || !this.wanted) return;
+    if (this.isDisposed || !this.isListeningRequested) return;
     this.reconnectAttempts++;
     this.emit({
       status: 'connecting',
@@ -634,13 +645,13 @@ export class RealtimeTranscription {
     this.reconnectTimer = setTimeout(
       () => {
         this.reconnectTimer = null;
-        if (!this.wanted || this.disposed || this.muted) return;
+        if (!this.isListeningRequested || this.isDisposed || this.isMuted) return;
         void this.connect().catch((error: unknown) => {
-          if (!this.wanted || this.disposed) return;
+          if (!this.isListeningRequested || this.isDisposed) return;
           if (this.current) this.cleanup(this.current);
-          if (this.reconnectAttempts < 2 && !this.muted) this.scheduleReconnect();
+          if (this.reconnectAttempts < 2 && !this.isMuted) this.scheduleReconnect();
           else {
-            this.wanted = false;
+            this.isListeningRequested = false;
             this.emit({ status: 'error', error: speechError(error), gap: true });
           }
         });
@@ -655,8 +666,8 @@ export class RealtimeTranscription {
   }
 
   private cleanup(session: TranscriptionTransport, reason: Error = abortError()): void {
-    if (session.cleaned) return;
-    session.cleaned = true;
+    if (session.isCleaned) return;
+    session.isCleaned = true;
     if (this.current === session) this.current = null;
     session.abort.abort();
     clearTimeout(session.timeout);
@@ -664,8 +675,8 @@ export class RealtimeTranscription {
     clearTimeout(session.drainTimeout);
     clearInterval(session.poll);
     session.resolveDrain?.();
-    if (!session.readySettled) {
-      session.readySettled = true;
+    if (!session.isReadySettled) {
+      session.isReadySettled = true;
       session.rejectReady?.(reason);
     }
     try {

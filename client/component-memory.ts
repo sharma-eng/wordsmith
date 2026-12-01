@@ -366,14 +366,14 @@ export class ComponentMemory {
     this.promotionTokens.set(id, (this.promotionTokens.get(id) || 0) + 1);
     this.sourceVersions.delete(id);
     this.invalidatedScopes.add(id);
-    let changed = false;
+    let hasChanges = false;
     for (const [componentId, stored] of this.components) {
       if (stored.component.sourceScopeId === id) {
         this.components.delete(componentId);
-        changed = true;
+        hasChanges = true;
       }
     }
-    if (changed) this.notify();
+    if (hasChanges) this.notify();
     void this.persist();
   }
 

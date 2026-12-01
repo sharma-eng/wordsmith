@@ -13,7 +13,7 @@ interface TranscriptItem {
   provisional: string;
   final: string | null;
   changedAt: number;
-  failed: boolean;
+  hasFailed: boolean;
 }
 
 function transcriptRecord(value: unknown): Record<string, unknown> | null {
@@ -43,20 +43,20 @@ export class TranscriptLedger {
   handle(value: unknown, now = Date.now()): boolean {
     const event = transcriptRecord(value);
     if (!event || typeof event.item_id !== 'string' || !event.item_id) return false;
-    const recognized = [
+    const isRecognized = [
       'input_audio_buffer.committed',
       'conversation.item.input_audio_transcription.delta',
       'conversation.item.input_audio_transcription.completed',
       'conversation.item.input_audio_transcription.failed',
     ].includes(String(event.type));
-    if (!recognized) return false;
+    if (!isRecognized) return false;
     const item = this.item(event.item_id, now);
     if (event.type === 'input_audio_buffer.committed') {
       item.committedOrder ??= this.nextCommittedOrder++;
       if (typeof event.previous_item_id === 'string' || event.previous_item_id === null)
         item.previousId = event.previous_item_id;
     } else if (event.type === 'conversation.item.input_audio_transcription.delta') {
-      if (typeof event.delta !== 'string' || item.final !== null || item.failed) return false;
+      if (typeof event.delta !== 'string' || item.final !== null || item.hasFailed) return false;
       item.provisional += event.delta;
       item.changedAt = now;
     } else if (event.type === 'conversation.item.input_audio_transcription.completed') {
@@ -64,11 +64,11 @@ export class TranscriptLedger {
       item.final = event.transcript.trim();
       item.provisional = item.final;
       item.changedAt = now;
-      item.failed = false;
+      item.hasFailed = false;
     } else {
       item.final = '';
       item.provisional = '';
-      item.failed = true;
+      item.hasFailed = true;
     }
     return true;
   }
@@ -123,7 +123,7 @@ export class TranscriptLedger {
         provisional: '',
         final: null,
         changedAt: now,
-        failed: false,
+        hasFailed: false,
       };
       this.items.set(id, item);
     }
