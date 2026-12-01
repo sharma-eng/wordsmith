@@ -4,9 +4,55 @@ export const freeformMotionKinds = ['none', 'pulse', 'float', 'flow', 'draw', 'r
 export interface DrawingPathPoint extends Point {
   isMove?: boolean;
 }
+export interface DrawingFlowContour {
+  from: number;
+  to: number;
+}
+export function drawingFlowContours(points: readonly DrawingPathPoint[]): DrawingFlowContour[] {
+  if (points.length < 2) return [];
+  const contours: DrawingFlowContour[] = [];
+  let start = 0;
+  for (let index = 1; index <= points.length; index++) {
+    if (index < points.length && !points[index].isMove) continue;
+    contours.push({ from: start / (points.length - 1), to: (index - 1) / (points.length - 1) });
+    start = index;
+  }
+  return contours;
+}
+export function drawingFlowOpacity(
+  contours: readonly DrawingFlowContour[],
+  progress: number,
+): number {
+  const contour = contours.find((value) => progress >= value.from && progress <= value.to);
+  if (!contour || contour.to <= contour.from) return 0;
+  const local = (progress - contour.from) / (contour.to - contour.from);
+  return easeDrawing(Math.min(1, local * 8, (1 - local) * 8)) * 0.85;
+}
 
 export function easeDrawing(progress: number): number {
-  return 1 - (1 - Math.max(0, Math.min(1, progress))) ** 3;
+  const bounded = Math.max(0, Math.min(1, progress));
+  return bounded * bounded * (3 - 2 * bounded);
+}
+
+export const drawingArrivalMs = 420;
+export const drawingEditMs = 420;
+
+export function drawingArrivalFrame(elapsedMs: number, isText = false) {
+  const progress = isText ? 1 : easeDrawing(elapsedMs / drawingArrivalMs);
+  return { alpha: progress, y: (1 - progress) * 3 };
+}
+
+export function shouldCrossfadeDrawing(previous: Primitive, current: Primitive): boolean {
+  if (previous.kind === 'text' || current.kind === 'text') return false;
+  return (
+    previous.kind !== current.kind ||
+    previous.path !== current.path ||
+    previous.rotation !== current.rotation ||
+    previous.fill !== current.fill ||
+    previous.stroke !== current.stroke ||
+    previous.strokeWidth !== current.strokeWidth ||
+    previous.opacity !== current.opacity
+  );
 }
 
 export function drawingTransition(previous: Primitive, current: Primitive) {
@@ -29,7 +75,7 @@ export function drawingTransitionFrame(
   elapsedMs: number,
 ) {
   if (!transition) return { x: 0, y: 0, scaleX: 1, scaleY: 1 };
-  const remaining = 1 - easeDrawing(elapsedMs / 320);
+  const remaining = 1 - easeDrawing(elapsedMs / drawingEditMs);
   const scaleX = 1 + (transition.scaleX - 1) * remaining;
   const scaleY = 1 + (transition.scaleY - 1) * remaining;
   return {

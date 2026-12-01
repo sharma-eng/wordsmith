@@ -1,5 +1,7 @@
 # Wordsmith
 
+Drawing updates now ease into place, retain unchanged marks, and gently crossfade revised artwork. Active painter cursors glow and pulse; refinement cursors use a quieter treatment. A finished drawing receives a brief attention outline after its main update or accepted final refinement. These effects preserve factual text, camera position, exports and reviewer images, and honor reduced motion. `npm run test:presence` checks the active/completed states in Chromium without recording a session.
+
 Live freeform drawing now uses protocol 7. It adds reviewed visual memory, purposeful native animation, and AI microphone transcription without new runtime dependencies. Earlier protocols keep their response schemas for open tabs.
 
 - **Visual memory:** `client/component-memory.ts` remembers independently accepted drawings and explicit isolated subcomponents on this device. Each request pins up to five relevant manifests; the model can return compact translation-only references or draw freely. References expand through `client/component-reuse.ts` before the ordinary geometry/budget validators. Exact text, counts, geometry and colors are immutable. Rejected, stale or unfinished reviews cannot populate memory. Session settings include enable/forget controls; storage is bounded to 32 entries and 1 MiB.

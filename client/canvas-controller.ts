@@ -458,6 +458,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
         if (!drawing || isShowingPreparedExample) return false;
         const next = applyRefinementDrawing(drawing, response);
         if (JSON.stringify(next) === JSON.stringify(drawing)) return false;
+        painterCursorOverlay.forgetCompletions([scope_id]);
         // Preserve the main cursor's latest focus and all independent draft scopes.
         const focusIds = [...sceneRenderer.focusIds];
         const visible = replaceDrawing(currentScene, next);
@@ -494,6 +495,18 @@ export function createCanvasController(ui: UiStore): CanvasController {
         }
         sessionStatus.background(activity, backgroundPainters.snapshot());
         painterCursorOverlay.activity(activity);
+        const scope = backgroundPainters
+          .snapshot()
+          .scopes.find((scope) => scope.id === activity.scopeId);
+        if (
+          activity.id &&
+          activity.state === 'done' &&
+          !activity.retry &&
+          scope?.finished &&
+          scope.baseVersion === activity.baseVersion
+        ) {
+          painterCursorOverlay.complete([scope.id], activity.id);
+        }
         updateBackgroundPainterStatus();
       });
     },
@@ -512,6 +525,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
     changedIds: string[],
     partial: boolean | undefined,
   ) {
+    painterCursorOverlay.forgetCompletions(changedIds);
     for (const id of changedIds) componentMemory.invalidateScope(id);
     const present = new Set(next.drawings?.map((drawing) => drawing.id));
     for (const drawing of committedScene.drawings || []) {
@@ -624,6 +638,8 @@ export function createCanvasController(ui: UiStore): CanvasController {
           });
         }
         if (state === 'ready') {
+          if (isFreeformDrawingEnabled)
+            painterCursorOverlay.complete([...drawingsChangedByMainPainter], 'main');
           ui.update({
             renderStatus: 'LIVE · ' + getActiveDrawingModelName(),
             modelStatusLabel: 'AI connected · ' + getActiveDrawingModelName(),
@@ -2058,7 +2074,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
     pendingLayoutFrames.clear();
     await recordingController.dispose();
     microphoneBroker.dispose();
-    painterCursorOverlay.clear();
+    painterCursorOverlay.dispose();
     sceneRenderer.clear();
     if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(canvasCamera.frame ?? 0);
     drawingStage.dispose?.();

@@ -141,8 +141,11 @@ const sharp = require('sharp');
         })),
       }));
     const before = await canonical(),
-      modelCalls = calls.length,
-      light = await page.locator('#paint').screenshot();
+      modelCalls = calls.length;
+    // Element screenshots include overlays above the native canvas. Compare
+    // settled theme pixels after the finite completion accent has finished.
+    await page.waitForFunction(() => !document.querySelector('[data-completed-drawing]'));
+    const light = await page.locator('#paint').screenshot();
     await page.screenshot({ path: path.join(out, 'light.png') });
     await page.locator('#toggle-theme').click();
     await page.waitForTimeout(300);

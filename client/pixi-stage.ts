@@ -1,16 +1,22 @@
 import { createSvgElement } from './svg.ts';
 import { getErrorMessage } from '../shared/errors.ts';
 import type { Application, Container, Graphics, Text, TextStyleOptions } from 'pixi.js';
-import type { Drawing, Behavior, Point, Size, Bounds } from '../shared/scene.ts';
+import type { Drawing, Behavior, Point, Size, Bounds, Primitive } from '../shared/scene.ts';
 import {
   easeDrawing,
   drawingTransition,
   drawingTransitionFrame,
   pointAlongDrawing,
   sampleDrawingPath,
+  drawingArrivalFrame,
+  drawingArrivalMs,
+  drawingEditMs,
+  shouldCrossfadeDrawing,
+  drawingFlowContours,
+  drawingFlowOpacity,
 } from './freeform-motion.ts';
-import type { DrawingPathPoint } from './freeform-motion.ts';
-import type { CanvasRenderer, EdgeRecord } from './canvas.ts';
+import type { DrawingPathPoint, DrawingFlowContour } from './freeform-motion.ts';
+import type { CanvasRenderer, EdgeRecord, NodeRecord } from './canvas.ts';
 import type { PaintStyle } from './theme.ts';
 interface MotionObject extends Container {
   freeformMotion?: {
@@ -23,8 +29,13 @@ interface MotionObject extends Container {
     scaleY: number;
     elapsedMs: number;
     transitionMs: number;
+    arrivalMs: number;
+    isEntering: boolean;
+    isText: boolean;
+    isCrossfading: boolean;
     transition?: ReturnType<typeof drawingTransition>;
     points?: DrawingPathPoint[];
+    contours?: DrawingFlowContour[];
     particles?: Graphics[];
     stroke?: {
       graphics: Graphics;
@@ -47,6 +58,14 @@ interface PixiNode {
   freeformMotion?: MotionObject[];
   drawing?: Drawing;
   poolSignature?: string | null;
+  outgoing?: { container: Container; elapsedMs: number; originPoint: Point }[];
+  targetPoint?: Point;
+  positionTransition?: { from: Point; to: Point; elapsedMs: number };
+}
+interface RetiringNode {
+  container: Container;
+  elapsedMs: number;
+  alpha: number;
 }
 interface PixiEdge {
   container: Container;
@@ -146,6 +165,8 @@ export class PixiStage {
   declare markSignature: string | null;
   declare headingSignature: string | null;
   declare explanationSignature: string | null;
+  private retiringNodes: RetiringNode[] = [];
+  private isChangingTheme = false;
 
   constructor(svg: SVGSVGElement, host: HTMLElement, geometry: CanvasRenderer) {
     this.svg = svg;
@@ -167,7 +188,10 @@ export class PixiStage {
     this.dirty = true;
     this.age = 0;
     this.preference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    this.handleMotionPreferenceChange = () => this.invalidate();
+    this.handleMotionPreferenceChange = () => {
+      if (this.preference?.matches) this.update(0);
+      this.invalidate();
+    };
     this.preference?.addEventListener?.('change', this.handleMotionPreferenceChange);
     if (this.P && typeof host?.insertBefore === 'function') this.initializing = this.initialize();
   }
@@ -258,6 +282,7 @@ export class PixiStage {
     if (this.handleContextLoss)
       this.surface?.removeEventListener('webglcontextlost', this.handleContextLoss);
     this.frameListeners?.clear();
+    this.clearRetiringNodes();
     this.app?.ticker?.stop();
     if (this.app?.renderer)
       this.app.destroy(
@@ -298,6 +323,7 @@ export class PixiStage {
     if (!this.ready) return;
     // Rebuild only the display tree. Geometry, camera, undo, animation worlds
     // and the ownership of in-flight drawing/refinement requests stay intact.
+    this.clearRetiringNodes();
     for (const layer of [
       this.regionLayer,
       this.markLayer,
@@ -317,7 +343,12 @@ export class PixiStage {
     this.markSignature = this.headingSignature = this.explanationSignature = null;
     this.effectGraphics = new this.P.Graphics();
     this.effectLayer.addChild(this.effectGraphics);
-    this.sync();
+    this.isChangingTheme = true;
+    try {
+      this.sync();
+    } finally {
+      this.isChangingTheme = false;
+    }
     this.update(0);
     this.invalidate();
   }
@@ -545,7 +576,12 @@ export class PixiStage {
         scaleY: object.scale.y,
         elapsedMs: 0,
         transitionMs: 0,
+        arrivalMs: 0,
+        isEntering: false,
+        isText: false,
+        isCrossfading: false,
         points,
+        contours: points ? drawingFlowContours(points) : undefined,
         particles,
         stroke,
       };
@@ -556,6 +592,154 @@ export class PixiStage {
     if (!element) return;
     const content = this.convert(element);
     if (content) container.addChild(content);
+  }
+  private collectDrawingObjects(container: Container): MotionObject[] {
+    const objects: MotionObject[] = [];
+    const visit = (object: MotionObject) => {
+      if (object.freeformMotion) {
+        objects.push(object);
+        return;
+      }
+      for (const child of object.children) visit(child);
+    };
+    visit(container);
+    return objects;
+  }
+  private destroyDrawingObject(object: Container) {
+    object.removeFromParent();
+    object.destroy({ children: true });
+  }
+  private clearOutgoingDrawing(record: PixiNode) {
+    for (const layer of record.outgoing || []) this.destroyDrawingObject(layer.container);
+    record.outgoing = [];
+  }
+  private clearRetiringNodes() {
+    for (const record of this.retiringNodes) this.destroyDrawingObject(record.container);
+    this.retiringNodes = [];
+  }
+  private removeDrawingText(record: PixiNode) {
+    const textIds = new Set(
+      record.drawing?.primitives
+        .filter((primitive) => primitive.kind === 'text')
+        .map((primitive) => primitive.id),
+    );
+    for (const object of record.freeformMotion || []) {
+      if (textIds.has(object.freeformMotion!.id)) this.destroyDrawingObject(object);
+    }
+  }
+  private moveDrawingObject(
+    previous: Primitive,
+    current: Primitive,
+    oldObject: MotionObject,
+    newObject: MotionObject,
+    originOffset: Point,
+  ) {
+    const oldMotion = oldObject.freeformMotion!;
+    const motion = newObject.freeformMotion!;
+    const displayed = drawingTransitionFrame(oldMotion.transition, oldMotion.transitionMs);
+    const transition = drawingTransition(previous, current);
+    transition.x +=
+      displayed.x +
+      (previous.kind === 'path' ? 0 : (displayed.scaleX - 1) * previous.x) +
+      originOffset.x;
+    transition.y +=
+      displayed.y +
+      (previous.kind === 'path' ? 0 : (displayed.scaleY - 1) * previous.y) +
+      originOffset.y;
+    transition.scaleX *= displayed.scaleX;
+    transition.scaleY *= displayed.scaleY;
+    motion.transition = transition;
+    motion.transitionMs = 0;
+  }
+  private syncDrawingContent(record: PixiNode, model: NodeRecord) {
+    const drawing = model.drawing!;
+    const shouldAnimate = !this.preference?.matches && !this.motionPaused && !this.isChangingTheme;
+    const oldContent = record.content;
+    const oldObjects = new Map(
+      (record.freeformMotion || []).map((object) => [object.freeformMotion!.id, object]),
+    );
+    const oldPrimitives = new Map(
+      (record.drawing?.primitives || []).map((primitive) => [primitive.id, primitive]),
+    );
+    const currentPrimitives = new Map(
+      drawing.primitives.map((primitive) => [primitive.id, primitive]),
+    );
+    const originOffset = {
+      x: (drawing.width - (record.drawing?.width || drawing.width)) / 2,
+      y: (drawing.height - (record.drawing?.height || drawing.height)) / 2,
+    };
+    const nextContent = new this.P.Container();
+    const converted = this.convert(model.content);
+    if (converted) nextContent.addChild(converted);
+    for (const object of this.collectDrawingObjects(nextContent)) {
+      const motion = object.freeformMotion!;
+      const current = currentPrimitives.get(motion.id)!;
+      const previous = oldPrimitives.get(motion.id);
+      const oldObject = oldObjects.get(motion.id);
+      motion.isText = current.kind === 'text';
+      if (oldObject && previous && JSON.stringify(previous) === JSON.stringify(current)) {
+        // Keep the live stroke phase while releasing its older detached SVG.
+        if (oldObject.freeformMotion?.stroke && motion.stroke) {
+          oldObject.freeformMotion.stroke.source = motion.stroke.source;
+        }
+        const parent = object.parent!;
+        const index = parent.getChildIndex(object);
+        if (shouldAnimate && (originOffset.x || originOffset.y))
+          this.moveDrawingObject(previous, current, oldObject, oldObject, originOffset);
+        oldObject.removeFromParent();
+        parent.removeChild(object);
+        parent.addChildAt(oldObject, index);
+        object.destroy({ children: true });
+        oldObjects.delete(motion.id);
+        continue;
+      }
+      const shouldCrossfade =
+        !!previous && !!oldObject && shouldCrossfadeDrawing(previous, current) && shouldAnimate;
+      motion.isCrossfading = shouldCrossfade;
+      motion.isEntering = !motion.isText && shouldAnimate && (!previous || shouldCrossfade);
+      motion.arrivalMs = motion.isEntering ? 0 : drawingArrivalMs;
+      if (oldObject && previous) {
+        const oldMotion = oldObject.freeformMotion!;
+        motion.elapsedMs = oldMotion.elapsedMs;
+        if (!motion.isText && !motion.isEntering && oldMotion.isEntering) {
+          motion.isEntering = true;
+          motion.arrivalMs = oldMotion.arrivalMs;
+        }
+        if (shouldAnimate)
+          this.moveDrawingObject(previous, current, oldObject, object, originOffset);
+        if (!shouldCrossfade) this.destroyDrawingObject(oldObject);
+        oldObjects.delete(motion.id);
+      }
+      if (!shouldAnimate) {
+        motion.elapsedMs = 1000;
+        motion.isEntering = false;
+      }
+    }
+    for (const [id, object] of oldObjects) {
+      if (oldPrimitives.get(id)?.kind === 'text' || !shouldAnimate)
+        this.destroyDrawingObject(object);
+    }
+    const hasOutgoing = this.collectDrawingObjects(oldContent).some(
+      (object) => !object.freeformMotion!.isText,
+    );
+    oldContent.removeFromParent();
+    record.content = nextContent;
+    record.container.addChildAt(nextContent, record.container.getChildIndex(record.pool));
+    if (hasOutgoing && shouldAnimate) {
+      record.outgoing ||= [];
+      record.container.addChildAt(oldContent, record.container.getChildIndex(nextContent));
+      record.outgoing.push({
+        container: oldContent,
+        elapsedMs: 0,
+        originPoint: { x: record.container.x, y: record.container.y },
+      });
+      // Streamed additions retain their objects; only replaced geometry enters
+      // these layers. Keep rapid repairs bounded rather than collecting ghosts.
+      while (record.outgoing.length > 2)
+        this.destroyDrawingObject(record.outgoing.shift()!.container);
+    } else this.destroyDrawingObject(oldContent);
+    record.freeformMotion = this.collectDrawingObjects(nextContent);
+    record.drawing = drawing;
   }
   sync() {
     this.world.reconcile(
@@ -582,12 +766,25 @@ export class PixiStage {
       const P = this.P;
       const geometry = this.geometry;
       const now = performance.now();
+      const canAnimateDrawings =
+        geometry.scene?.type === 'freeform' &&
+        !this.preference?.matches &&
+        !this.motionPaused &&
+        !this.isChangingTheme;
+      if (!geometry.nodes.size || geometry.scene?.type !== 'freeform') this.clearRetiringNodes();
       this.surface.dataset.empty = String(!geometry.scene?.nodes.length);
       for (const [id, record] of this.nodes)
         if (!geometry.nodes.has(id)) {
-          record.container.destroy({
-            children: true,
-          });
+          if (record.drawing && canAnimateDrawings && geometry.nodes.size) {
+            this.removeDrawingText(record);
+            this.retiringNodes.push({
+              container: record.container,
+              elapsedMs: 0,
+              alpha: record.container.alpha,
+            });
+            while (this.retiringNodes.length > 16)
+              this.destroyDrawingObject(this.retiringNodes.shift()!.container);
+          } else this.destroyDrawingObject(record.container);
           this.nodes.delete(id);
         }
       for (const [id, model] of geometry.nodes) {
@@ -608,70 +805,33 @@ export class PixiStage {
             pool,
             signature: '',
             born: now,
+            targetPoint: { ...model.point },
           };
+          container.position.set(model.point.x, model.point.y);
           this.nodes.set(id, record);
         }
         if (record.signature !== model.signature) {
-          const oldObjects = new Map(
-            (record.freeformMotion || []).map((object) => [object.freeformMotion!.id, object]),
-          );
-          const oldPrimitives = new Map(
-            (record.drawing?.primitives || []).map((primitive) => [primitive.id, primitive]),
-          );
-          // Keep the displayed offset when another streamed patch arrives
-          // midway through a transition; the new patch starts from that point.
-          const previousMotion = new Map(
-            [...oldObjects].map(([id, object]) => [
-              id,
-              {
-                ...drawingTransitionFrame(
-                  object.freeformMotion!.transition,
-                  object.freeformMotion!.transitionMs,
-                ),
-                elapsedMs: object.freeformMotion!.elapsedMs,
-              },
-            ]),
-          );
-          this.rebuild(record.content, model.content);
+          if (model.drawing) this.syncDrawingContent(record, model);
+          else this.rebuild(record.content, model.content);
           record.signature = model.signature;
           record.frameKey = '';
-          record.freeformMotion = [];
-          const visit = (object: MotionObject) => {
-            if (object.freeformMotion) record!.freeformMotion!.push(object);
-            for (const child of object.children || []) visit(child);
-          };
-          visit(record.content);
-          const primitives = new Map(
-            (model.drawing?.primitives || []).map((primitive) => [primitive.id, primitive]),
-          );
-          for (const object of record.freeformMotion) {
-            const motion = object.freeformMotion!;
-            const previous = oldPrimitives.get(motion.id);
-            const current = primitives.get(motion.id);
-            const displayed = previousMotion.get(motion.id);
-            if (!previous || !current || !displayed) continue;
-            motion.elapsedMs = displayed.elapsedMs;
-            if (
-              JSON.stringify(previous) !== JSON.stringify(current) ||
-              Math.abs(displayed.x) +
-                Math.abs(displayed.y) +
-                Math.abs(displayed.scaleX - 1) +
-                Math.abs(displayed.scaleY - 1) >
-                0.001
-            ) {
-              const transition = drawingTransition(previous, current);
-              transition.x +=
-                displayed.x + (previous.kind === 'path' ? 0 : (displayed.scaleX - 1) * previous.x);
-              transition.y +=
-                displayed.y + (previous.kind === 'path' ? 0 : (displayed.scaleY - 1) * previous.y);
-              transition.scaleX *= displayed.scaleX;
-              transition.scaleY *= displayed.scaleY;
-              motion.transition = transition;
-            }
-          }
-          record.drawing = model.drawing;
         }
-        record.container.position.set(model.point.x, model.point.y);
+        if (model.drawing) {
+          if (
+            canAnimateDrawings &&
+            record.targetPoint &&
+            (record.targetPoint.x !== model.point.x || record.targetPoint.y !== model.point.y)
+          ) {
+            record.positionTransition = {
+              from: { x: record.container.x, y: record.container.y },
+              to: { ...model.point },
+              elapsedMs: 0,
+            };
+          }
+          record.targetPoint = { ...model.point };
+          if (!canAnimateDrawings || !record.positionTransition)
+            record.container.position.set(model.point.x, model.point.y);
+        } else record.container.position.set(model.point.x, model.point.y);
         record.halo.clear();
         if (geometry.focusIds.includes(id) && !model.suppressHalo) {
           const size = model.size || {
@@ -767,6 +927,7 @@ export class PixiStage {
   setMotionPaused(paused: boolean) {
     this.motionPaused = paused;
     this.explanationWorld.paused = paused;
+    if (paused) this.update(0);
     this.invalidate();
   }
   nextExplanationStep() {
@@ -1350,7 +1511,51 @@ export class PixiStage {
       );
       let entering = false;
       let freeformMoving = false;
+      for (let index = this.retiringNodes.length - 1; index >= 0; index--) {
+        const record = this.retiringNodes[index];
+        record.elapsedMs += seconds * 1000;
+        if (reduced || record.elapsedMs >= drawingEditMs) {
+          this.destroyDrawingObject(record.container);
+          this.retiringNodes.splice(index, 1);
+        } else {
+          record.container.alpha =
+            record.alpha * (1 - easeDrawing(record.elapsedMs / drawingEditMs));
+          freeformMoving = true;
+        }
+      }
       for (const record of this.nodes.values()) {
+        if (reduced) {
+          this.clearOutgoingDrawing(record);
+          if (record.targetPoint && record.drawing)
+            record.container.position.set(record.targetPoint.x, record.targetPoint.y);
+          record.positionTransition = undefined;
+        }
+        if (record.positionTransition) {
+          const motion = record.positionTransition;
+          motion.elapsedMs += seconds * 1000;
+          const progress = easeDrawing(motion.elapsedMs / drawingEditMs);
+          record.container.position.set(
+            motion.from.x + (motion.to.x - motion.from.x) * progress,
+            motion.from.y + (motion.to.y - motion.from.y) * progress,
+          );
+          if (progress < 1) freeformMoving = true;
+          else record.positionTransition = undefined;
+        }
+        for (let index = (record.outgoing?.length || 0) - 1; index >= 0; index--) {
+          const layer = record.outgoing![index];
+          layer.container.position.set(
+            layer.originPoint.x - record.container.x,
+            layer.originPoint.y - record.container.y,
+          );
+          layer.elapsedMs += seconds * 1000;
+          if (layer.elapsedMs >= drawingEditMs) {
+            this.destroyDrawingObject(layer.container);
+            record.outgoing!.splice(index, 1);
+          } else {
+            layer.container.alpha = 1 - easeDrawing(layer.elapsedMs / drawingEditMs);
+            freeformMoving = true;
+          }
+        }
         const progress =
           reduced || this.geometry.scene?.type === 'freeform'
             ? 1
@@ -1366,9 +1571,12 @@ export class PixiStage {
           if (reduced) {
             m.elapsedMs = Math.max(1000, m.elapsedMs);
             m.transition = undefined;
+            m.isEntering = false;
+            m.arrivalMs = drawingArrivalMs;
           } else {
             m.elapsedMs += seconds * 1000;
             m.transitionMs += seconds * 1000;
+            m.arrivalMs += seconds * 1000;
           }
           const progress = reduced ? 1 : easeDrawing(m.elapsedMs / 650);
           if (m.particles) {
@@ -1379,7 +1587,7 @@ export class PixiStage {
                 const phase = (m.elapsedMs / 2500 + index / m.particles.length) % 1;
                 const point = pointAlongDrawing(m.points, phase);
                 particle.position.set(point.x, point.y);
-                particle.alpha = Math.min(1, phase * 8, (1 - phase) * 8) * 0.85;
+                particle.alpha = drawingFlowOpacity(m.contours || [], phase);
               }
             }
           }
@@ -1417,6 +1625,15 @@ export class PixiStage {
             }
           }
           if (!reduced) {
+            if (m.isEntering) {
+              const arrival = drawingArrivalFrame(m.arrivalMs, m.isText);
+              if (m.isCrossfading || !['grow', 'reveal', 'draw'].includes(m.kind)) {
+                object.alpha *= arrival.alpha;
+                object.y += arrival.y;
+              }
+              if (m.arrivalMs < drawingArrivalMs) freeformMoving = true;
+              else m.isEntering = false;
+            }
             const wave = Math.sin(m.elapsedMs / 900);
             if (m.kind === 'float') object.y += wave * 3;
             if (m.kind === 'pulse') object.alpha *= 0.88 + 0.12 * wave;
@@ -1440,7 +1657,7 @@ export class PixiStage {
               object.y += frame.y;
               object.scale.x *= frame.scaleX;
               object.scale.y *= frame.scaleY;
-              if (m.transitionMs < 320) freeformMoving = true;
+              if (m.transitionMs < drawingEditMs) freeformMoving = true;
               else m.transition = undefined;
             }
           }

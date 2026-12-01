@@ -264,6 +264,7 @@ const { chromium } = require('playwright');
         Number(document.getElementById('component-memory-count').textContent.split(' ')[0]) >= 4,
     );
     assert.equal(await page.locator('#paint').getAttribute('data-freeform-motion'), 'true');
+    await page.waitForFunction(() => !document.querySelector('[data-completed-drawing]'));
     const firstPixels = await page.locator('#paint').screenshot();
     await page.waitForTimeout(200);
     const secondPixels = await page.locator('#paint').screenshot();
