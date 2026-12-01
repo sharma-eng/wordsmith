@@ -52,6 +52,7 @@ const { chromium } = require('playwright');
       requests = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.addInitScript(() => {
+      localStorage.setItem('wordsmith-speech-provider', 'browser');
       window.SpeechRecognition = class {
         constructor() {
           window.canvasSpeech = this;

@@ -309,7 +309,7 @@ test('real app streams its first primitive, refines an older region during newer
       });
     const body = JSON.parse(options.body);
     if (url === '/api/scene') {
-      assert.equal(body.visualProtocol, 6);
+      assert.equal(body.visualProtocol, 7);
       const call = responseStream(body, options.signal);
       main.push(call);
       return call.response;

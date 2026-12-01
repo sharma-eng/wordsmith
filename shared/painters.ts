@@ -73,6 +73,7 @@ export interface RefinementOptions {
   apply(commit: RefinementCommit): Drawing | boolean | void;
   onActivity?(activity: PainterActivity): void;
   onError?(error: unknown, activity: PainterActivity): void;
+  onAccepted?(drawing: Drawing, sourceVersion: number): void;
   clock?(): number;
   timers?: {
     setTimeout?(handler: () => void, milliseconds: number): Timer;

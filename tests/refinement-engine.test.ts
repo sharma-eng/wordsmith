@@ -672,3 +672,61 @@ test('an accepted unchanged drawing may retry only when the visual critic explic
     g.engine.destroy();
   }
 });
+
+test('memory promotion happens after the accepted commit and cannot promote stale or refused patches', async () => {
+  const promoted = [];
+  const f = fixture({
+    concurrency: 1,
+    reviewedOnly: true,
+    onAccepted(scope, version) {
+      assert.equal(f.engine.scopes.get(scope.id).scope.x, scope.x);
+      promoted.push({ scope, version });
+    },
+  });
+  const original = drawing('a');
+  f.engine.commitMain(scene(original), { changedIds: ['a'] });
+  const first = f.calls[0];
+  first.resolve({
+    ...f.response(first, { ...original, x: 45 }),
+    stop_after_accept: true,
+    visual_review: { verdict: 'accept', needs_more: false },
+  });
+  await tick();
+  assert.equal(promoted.length, 1);
+  assert.equal(promoted[0].scope.x, 45);
+  assert.notEqual(
+    promoted[0].scope,
+    f.engine.scopes.get('a').scope,
+    'Cache receives its own accepted snapshot',
+  );
+  f.engine.commitMain(scene({ ...original, description: 'Corrected' }), { changedIds: ['a'] });
+  const corrected = f.calls.at(-1);
+  f.engine.reset();
+  corrected.resolve({
+    ...f.response(corrected),
+    visual_review: { verdict: 'accept', needs_more: false },
+  });
+  await tick();
+  assert.equal(promoted.length, 1);
+  f.engine.commitMain(scene(original), { changedIds: ['a'] });
+  const refused = f.calls.at(-1);
+  refused.resolve({
+    ...f.response(refused),
+    visual_review: { verdict: 'accept', needs_more: false },
+  });
+  await tick();
+  assert.equal(promoted.length, 1, 'An explicit false from apply is not an accepted cache entry');
+  f.engine.destroy();
+
+  const accepted = [];
+  const g = fixture({ reviewedOnly: true, onAccepted: (scope) => accepted.push(scope) });
+  g.engine.commitMain(scene(original), { changedIds: ['a'] });
+  const done = g.calls[0];
+  done.resolve({
+    ...g.response(done, null, 'done'),
+    visual_review: { verdict: 'accept', needs_more: false },
+  });
+  await tick();
+  assert.equal(accepted.length, 1, 'A reviewed no-change drawing is reusable too');
+  g.engine.destroy();
+});

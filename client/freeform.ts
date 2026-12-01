@@ -11,6 +11,8 @@ import type {
   Layout,
 } from '../shared/scene.ts';
 import { sceneText } from './scene.ts';
+import { freeformMotionKinds } from './freeform-motion.ts';
+import { validateComponentParts } from '../shared/components.ts';
 
 // A drawing is a semantic scope; primitives are plain vector instructions.
 // The model may compose any bounded vector geometry. No raw SVG/HTML, event
@@ -495,8 +497,13 @@ export function validateFreeformPrimitive(
       ? raw.fontFamily
       : freeformError(),
     rotation: freeformNumber(raw.rotation, -360, 360),
-    motion: ['none', 'pulse', 'float'].includes(raw.motion) ? raw.motion : freeformError(),
+    motion: freeformMotionKinds.includes(raw.motion) ? raw.motion : freeformError(),
   };
+  if (['flow', 'draw'].includes(primitive.motion) && primitive.kind !== 'path')
+    freeformError('Flow and draw motion need a path.');
+  if (primitive.motion === 'draw' && (primitive.fill !== 'none' || primitive.stroke === 'none'))
+    freeformError('Draw motion needs an unfilled, visible stroke.');
+  if (primitive.kind === 'text' && primitive.motion !== 'none') primitive.motion = 'none';
   if (
     (primitive.kind !== 'path' && primitive.path) ||
     (primitive.kind !== 'text' && primitive.text)
@@ -564,6 +571,10 @@ export function validateFreeformDrawing(raw: Drawing): Drawing {
     ids.add(primitive.id);
     return primitive;
   });
+  if (raw.parts !== undefined) {
+    const parts = validateComponentParts(raw.parts, drawing.primitives, drawing);
+    if (parts.length) drawing.parts = parts;
+  }
   return drawing;
 }
 export function validateFreeformScene(
@@ -800,7 +811,11 @@ function freeformArrayObjects<Result>(
     open: start === null ? null : text.slice(start),
   };
 }
-export function partialFreeformDecision(text: string, previous: Scene): SceneDecision | null {
+export function partialFreeformDecision(
+  text: string,
+  previous: Scene,
+  resolveDrawing: (raw: Drawing) => Drawing = validateFreeformDrawing,
+): SceneDecision | null {
   if (
     typeof text !== 'string' ||
     text.length > 500000 ||
@@ -810,7 +825,14 @@ export function partialFreeformDecision(text: string, previous: Scene): SceneDec
   const property = freeformProperty(text, 'drawings');
   if (!property || text[property.valueStart] !== '[') return null;
   const slices = freeformArrayObjects<Drawing>(text, property.valueStart);
-  const drawings = [...slices.complete];
+  const drawings: Drawing[] = [];
+  for (const raw of slices.complete) {
+    try {
+      drawings.push(resolveDrawing(raw));
+    } catch {
+      /* A later complete response reports malformed references. */
+    }
+  }
   if (slices.open) {
     const primitives = freeformProperty(slices.open, 'primitives');
     if (primitives && slices.open[primitives.valueStart] === '[') {
@@ -821,24 +843,27 @@ export function partialFreeformDecision(text: string, previous: Scene): SceneDec
             slices.open.slice(0, primitives.keyStart) + '"primitives":[]}',
           );
           const old = previous?.drawings?.find((d) => d.id === metadata.id);
-          const merged = new Map((old?.primitives || []).map((p) => [p.id, p])); // Geometry can stream before prose metadata. The provisional label
+          // Geometry can stream before prose metadata. The provisional label
           // belongs only to the non-visible scope title, never a text mark.
           if (!Object.prototype.hasOwnProperty.call(metadata, 'label'))
             metadata.label = old?.label ?? 'Drawing';
           if (!Object.prototype.hasOwnProperty.call(metadata, 'description'))
             metadata.description = old?.description ?? '';
-          for (const primitive of complete) merged.set(primitive.id, primitive);
+          // Expand reference instances before merging IDs. Otherwise a raw
+          // reference and its older expanded marks collide, dropping unrelated
+          // words when the partial parser falls back to only the new marks.
+          const resolved = resolveDrawing({ ...metadata, parts: [], primitives: complete });
+          const merged = new Map((old?.primitives || []).map((p) => [p.id, p]));
+          for (const primitive of resolved.primitives) merged.set(primitive.id, primitive);
           let drawing;
           try {
             drawing = validateFreeformDrawing({
               ...metadata,
+              parts: [],
               primitives: [...merged.values()],
             });
           } catch {
-            drawing = validateFreeformDrawing({
-              ...metadata,
-              primitives: complete,
-            });
+            drawing = resolved;
           }
           drawings.push(drawing);
         } catch {
@@ -925,6 +950,11 @@ export function applyRefinementDrawing(
   }
   return validateFreeformDrawing({
     ...drawing,
+    // A repair can replace illustrative primitive IDs. Parts with missing
+    // members cannot be safely extracted, so keep only intact groups.
+    ...(drawing.parts
+      ? { parts: drawing.parts.filter((part) => part.primitive_ids.every((id) => current.has(id))) }
+      : {}),
     primitives: [...current.values()],
   });
 }

@@ -90,6 +90,7 @@ export class RefinementEngine {
   apply: RefinementOptions['apply'];
   onActivity: NonNullable<RefinementOptions['onActivity']>;
   onError: NonNullable<RefinementOptions['onError']>;
+  onAccepted: NonNullable<RefinementOptions['onAccepted']>;
   clock;
   schedule;
   unschedule;
@@ -117,6 +118,7 @@ export class RefinementEngine {
     apply,
     onActivity = () => {},
     onError = () => {},
+    onAccepted = () => {},
     clock = () => performance.now(),
     timers = {},
     concurrency = 2,
@@ -131,6 +133,7 @@ export class RefinementEngine {
     this.apply = apply;
     this.onActivity = onActivity;
     this.onError = onError;
+    this.onAccepted = onAccepted;
     this.clock = clock;
     this.schedule = timers.setTimeout
       ? (fn: () => void, ms: number) => timers.setTimeout!(fn, ms)
@@ -439,6 +442,20 @@ export class RefinementEngine {
           }
           const changed = this.applyResponse(lease, response, false);
           if (!this.valid(lease)) return;
+          // Review callbacks run before commit. Promote reusable geometry only
+          // here, after this lease still owns the accepted drawing revision.
+          if (
+            (response.action === 'done' || changed) &&
+            response.visual_review?.verdict === 'accept' &&
+            response.visual_review.needs_more !== true
+          ) {
+            try {
+              this.onAccepted(structuredClone(record.scope), record.version);
+            } catch (error) {
+              this.reportError(error, this.activity(lease, 'error'));
+            }
+            if (!this.valid(lease)) return;
+          }
           record.feedback = null;
           if (
             response.action === 'done' ||

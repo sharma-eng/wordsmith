@@ -36,6 +36,8 @@ export function recordingFilename(
   );
 }
 export class SessionRecorder {
+  private acquireMicrophone: SessionRecorderOptions['acquireMicrophone'];
+  private microphoneLease: import('./microphone.ts').MicrophoneLease | null = null;
   declare stage: () => CaptureStage | null;
   declare svg: SVGSVGElement;
   declare getTitle: () => string;
@@ -78,6 +80,7 @@ export class SessionRecorder {
     getTheme,
     onState = () => {},
     store = new RecordingStore(),
+    acquireMicrophone,
   }: SessionRecorderOptions) {
     this.stage = stage;
     this.svg = svg;
@@ -85,6 +88,7 @@ export class SessionRecorder {
     this.getTheme = getTheme;
     this.onState = onState;
     this.recordingStore = store;
+    this.acquireMicrophone = acquireMicrophone;
     this.state = 'idle';
     this.muted = false;
   }
@@ -124,7 +128,10 @@ export class SessionRecorder {
     try {
       // This is called only by the explicit Record button. Permission denial
       // never silently produces a video labelled as having voice audio.
-      if (audio)
+      if (audio && this.acquireMicrophone) {
+        this.microphoneLease = await this.acquireMicrophone();
+        this.microphoneStream = this.microphoneLease.stream;
+      } else if (audio)
         this.microphoneStream = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
@@ -435,6 +442,8 @@ export class SessionRecorder {
     this.drawingObserver?.disconnect();
     for (const mediaTrack of this.recordingStream?.getTracks() || []) mediaTrack.stop();
     for (const mediaTrack of this.microphoneStream?.getTracks() || []) mediaTrack.stop();
+    this.microphoneLease?.release();
+    this.microphoneLease = null;
     this.microphoneStream = null;
     if (this.confirmBeforeLeaving)
       window.removeEventListener('beforeunload', this.confirmBeforeLeaving);

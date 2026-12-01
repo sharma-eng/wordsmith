@@ -111,6 +111,11 @@ export interface CanvasActions {
   cancelRefinements(): void;
   toggleMicrophone(): void;
   toggleMute(): void;
+  toggleVisualMemory(): void;
+  clearVisualMemory(): Promise<void>;
+  setSpeechProvider(provider: string): void;
+  setSpeechLanguage(language: string): void;
+  setSpeechGlossary(glossary: string): void;
   openModelDialog(): void;
   closeModelDialog(): void;
   setModelKey(key: string): void;
@@ -159,4 +164,5 @@ export interface SessionRecorderOptions {
   getTheme: () => string;
   onState?: (update: RecorderUpdate) => void;
   store?: import('../recording-store.ts').RecordingStore;
+  acquireMicrophone?: () => Promise<import('../microphone.ts').MicrophoneLease>;
 }

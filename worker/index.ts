@@ -24,6 +24,8 @@ import {
   forgetAppConnection,
 } from './connection-store.ts';
 import { handleTraffic, recordTrafficDrawing } from './traffic.ts';
+import { createTranscriptionSession } from './transcription.ts';
+import { validateComponentManifests } from '../shared/components.ts';
 function createJsonResponse(value: unknown, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(value), {
     status,
@@ -159,6 +161,7 @@ export async function handleRequest(
           : modelConnection?.model || 'gpt-4.1-mini',
         visual_models: visualModelRoutes(environment),
         visual_review: 'scoped-pixels',
+        transcription: 'realtime',
         connectionSource: environment.OPENAI_API_KEY
           ? 'server'
           : modelConnection
@@ -203,6 +206,13 @@ export async function handleRequest(
       {
         'Set-Cookie': forgetConnectionCookie(),
       },
+    );
+  }
+  if (requestUrl.pathname === '/api/transcription/session') {
+    return createTranscriptionSession(
+      request,
+      environment.OPENAI_API_KEY || modelConnection?.key || '',
+      fetchProvider,
     );
   }
   const isConnectionCheck = requestUrl.pathname === '/api/connection';
@@ -334,7 +344,17 @@ export async function handleRequest(
         },
         400,
       );
-    const isPixelQualityRequest = !isConnectionCheck && requestBody.visualProtocol === 6;
+    const isComponentRequest = !isConnectionCheck && requestBody.visualProtocol === 7;
+    const isPixelQualityRequest =
+      !isConnectionCheck && (requestBody.visualProtocol === 6 || isComponentRequest);
+    let componentManifests;
+    try {
+      componentManifests = isComponentRequest
+        ? validateComponentManifests(requestBody.components ?? [])
+        : [];
+    } catch {
+      return createJsonResponse({ error: 'The offered visual components are invalid.' }, 400);
+    }
     if (isReviewRequest && !isPixelQualityRequest)
       return createJsonResponse(
         {
@@ -524,6 +544,8 @@ export async function handleRequest(
       color_policy:
         'Vector colors are canonical. The renderer adapts ink/surfaces and contrast for this appearance while preserving semantic hues. Judge the actual supplied pixels; do not infer facts from theme colors.',
     };
+    if (isComponentRequest && !isRefinementRequest && !isReviewRequest)
+      visualInput.reusable_components = componentManifests;
     const userContent =
       isPixelQualityRequest && (isRefinementRequest || isReviewRequest)
         ? [
@@ -560,6 +582,8 @@ export async function handleRequest(
       isBehaviorRequest,
       isRichSceneRequest,
       isSemanticRequest,
+      isComponentRequest,
+      componentManifests,
     });
     let providerResponse;
     try {
@@ -789,7 +813,7 @@ export async function handleRequest(
         'X-Model': modelName,
         ...(isPixelQualityRequest
           ? {
-              'X-Visual-Protocol': '6',
+              'X-Visual-Protocol': isComponentRequest ? '7' : '6',
               'X-Model-Role': modelRole!,
             }
           : {}),
@@ -823,7 +847,7 @@ export async function handleRequest(
       'Referrer-Policy': 'same-origin',
       'X-Robots-Tag': 'noindex, nofollow, noarchive',
       'Content-Security-Policy':
-        "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'",
+        "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://api.openai.com; object-src 'none'; base-uri 'self'",
     },
   });
 }

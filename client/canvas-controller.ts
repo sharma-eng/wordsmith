@@ -49,6 +49,11 @@ import { currentCanvasTheme, installCanvasTheme, themeCanvasSVG, canvasTheme } f
 import { SessionStatus } from './session-status.ts';
 import { TrafficController } from './traffic-controller.ts';
 import { RecordingController } from './recording-controller.ts';
+import { ComponentMemory } from './component-memory.ts';
+import { resolveDrawingComponents } from './component-reuse.ts';
+import { MicrophoneBroker } from './microphone.ts';
+import { RealtimeTranscription } from './realtime-transcription.ts';
+import { normalizeTranscriptionConfig } from '../shared/transcription.ts';
 // The renderer owns canvas frames. React receives only semantic interface updates.
 export function createCanvasController(ui: UiStore): CanvasController {
   const pendingLayoutFrames = new Set<number>();
@@ -102,6 +107,11 @@ export function createCanvasController(ui: UiStore): CanvasController {
   let isSpeechRecognitionActive = false;
   let recognitionRestartTimeoutId: ReturnType<typeof setTimeout> | null = null;
   let shouldRestartRecognition = false;
+  let realtimeSpeech: RealtimeTranscription | null = null;
+  let speechEpoch = 0;
+  let isStreamingSpeechAvailable = false;
+  let browserCommittedTranscript = '';
+  const microphoneBroker = new MicrophoneBroker();
   let hasModelError = false;
   let isCheckingModelConnection = false;
   let modelConnectionAttempt = 0;
@@ -137,6 +147,46 @@ export function createCanvasController(ui: UiStore): CanvasController {
     review: 'gpt-6.2-astra',
   };
   let latestDrawingReview: DrawingReview | null = null;
+  let isVisualMemoryEnabled = readLocalSetting('wordsmith-visual-memory', 'on') !== 'off';
+  let visualMemoryEpoch = 0;
+  const reviewMemoryEpochs = new Map<string, { sourceVersion: number; epoch: number }>();
+  const submittedMemoryEpochs = new Map<string, number>();
+  let activeMemoryEpoch = 0;
+  let hasLoadedVisualMemory = false;
+  let observedMemoryClearEpoch = 0;
+  let isClearingVisualMemory = false;
+  const componentMemory = new ComponentMemory(() => {
+    if (isDisposed) return;
+    if (hasLoadedVisualMemory && observedMemoryClearEpoch !== componentMemory.clearEpoch) {
+      observedMemoryClearEpoch = componentMemory.clearEpoch;
+      if (!isClearingVisualMemory) visualMemoryEpoch++;
+    }
+    ui.update({ componentCount: componentMemory.count });
+  });
+  void componentMemory.ready.then(() => {
+    observedMemoryClearEpoch = componentMemory.clearEpoch;
+    hasLoadedVisualMemory = true;
+  });
+  ui.update({ isVisualMemoryEnabled });
+  ui.update({
+    speechProvider: readLocalSetting('wordsmith-speech-provider', 'realtime'),
+    speechLanguage: readLocalSetting('wordsmith-speech-language', 'en'),
+    speechGlossary: readLocalSetting('wordsmith-speech-glossary', ''),
+  });
+  function readLocalSetting(name: string, fallback: string) {
+    try {
+      return localStorage.getItem(name) ?? fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  function saveLocalSetting(name: string, value: string) {
+    try {
+      localStorage.setItem(name, value);
+    } catch {
+      /* Private browsing can disable device storage. */
+    }
+  }
   const backgroundPainterStages = new Map<PainterId, string>();
   const getActiveDrawingModelName = () =>
     isFreeformDrawingEnabled ? drawingModels.main : activeModelName;
@@ -235,9 +285,10 @@ export function createCanvasController(ui: UiStore): CanvasController {
     svg: getElement('visual'),
     getTitle: () => currentScene.title,
     getTheme: () => activeTheme,
+    acquireMicrophone: () => microphoneBroker.acquire(),
     onAudioStarted() {
       isMicrophoneMuted = false;
-      if (BrowserSpeechRecognition && !isShowingPreparedExample && !isListening) resumeListening();
+      if (canUseSpeech() && !isShowingPreparedExample && !isListening) resumeListening();
       else updateMicrophoneControls();
     },
     onChange() {
@@ -387,6 +438,15 @@ export function createCanvasController(ui: UiStore): CanvasController {
     maxMs: 120000,
     deadlineMs: 90000,
     run: generateRefinement,
+    onAccepted(drawing, sourceVersion) {
+      if (
+        !isVisualMemoryEnabled ||
+        reviewMemoryEpochs.get(drawing.id)?.sourceVersion !== sourceVersion ||
+        reviewMemoryEpochs.get(drawing.id)?.epoch !== visualMemoryEpoch
+      )
+        return;
+      void componentMemory.rememberReviewed(drawing, sourceVersion).catch(() => {});
+    },
     apply({ scope_id, response, workerId }) {
       return ui.batch(() => {
         const drawing =
@@ -448,6 +508,11 @@ export function createCanvasController(ui: UiStore): CanvasController {
     changedIds: string[],
     partial: boolean | undefined,
   ) {
+    for (const id of changedIds) componentMemory.invalidateScope(id);
+    const present = new Set(next.drawings?.map((drawing) => drawing.id));
+    for (const drawing of committedScene.drawings || []) {
+      if (!present.has(drawing.id)) componentMemory.invalidateScope(drawing.id);
+    }
     if (latestDrawingReview && changedIds.includes(latestDrawingReview.scope_id)) {
       latestDrawingReview = null;
       ui.update({
@@ -460,6 +525,15 @@ export function createCanvasController(ui: UiStore): CanvasController {
       changedIds,
       mainBusy: true,
     });
+    for (const scope of backgroundPainters.snapshot().scopes) {
+      const previous = reviewMemoryEpochs.get(scope.id);
+      if (previous?.sourceVersion !== scope.baseVersion)
+        reviewMemoryEpochs.set(scope.id, {
+          sourceVersion: scope.baseVersion,
+          epoch: activeMemoryEpoch,
+        });
+    }
+    for (const id of reviewMemoryEpochs.keys()) if (!present.has(id)) reviewMemoryEpochs.delete(id);
     if (areBackgroundPaintersCancelled) backgroundPainters.cancel();
     const latest = next.drawings!.find((d) => d.id === changedIds.at(-1)) || next.drawings!.at(-1);
     if (latest)
@@ -476,6 +550,8 @@ export function createCanvasController(ui: UiStore): CanvasController {
     onReset() {
       return ui.batch(() => {
         backgroundPainters.reset();
+        reviewMemoryEpochs.clear();
+        submittedMemoryEpochs.clear();
         sessionStatus.reset();
         painterCursorOverlay.clear();
         drawingsChangedByMainPainter.clear();
@@ -616,6 +692,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
     signal: AbortSignal,
     onPartial: (decision: SceneDecision) => void,
   ): Promise<SceneDecision> {
+    activeMemoryEpoch = submittedMemoryEpochs.get(transcript) ?? visualMemoryEpoch;
     const prior = committedScene;
     const requestedLayout = selectedLayout;
     const change = speechChange(lastInterpretedTranscript, transcript);
@@ -631,6 +708,14 @@ export function createCanvasController(ui: UiStore): CanvasController {
         action: 'hold',
       };
     }
+    // Pin a tiny shortlist for the whole response. A background repair, clear
+    // or eviction cannot change what an in-flight reference expands to.
+    const offeredComponents =
+      isVisualMemoryEnabled && isFreeformDrawingEnabled
+        ? componentMemory.candidates(transcript, 5)
+        : [];
+    const templates = componentMemory.snapshot(offeredComponents.map((component) => component.id));
+    const resolveDrawing = (drawing: Drawing) => resolveDrawingComponents(drawing, templates);
     sessionStatus.sent(transcript);
     const response = await fetch('/api/scene', {
       method: 'POST',
@@ -646,7 +731,8 @@ export function createCanvasController(ui: UiStore): CanvasController {
         sessionKey: temporaryApiKey,
         model: activeModelName,
         appearance: activeTheme,
-        visualProtocol: isFreeformDrawingEnabled ? 6 : 4,
+        visualProtocol: isFreeformDrawingEnabled ? 7 : 4,
+        components: offeredComponents,
         changeStart: change?.start ?? transcript.length,
         changeType: layoutChanged ? 'presentation' : change!.type,
       }),
@@ -662,7 +748,9 @@ export function createCanvasController(ui: UiStore): CanvasController {
     let previousSignature = '';
     const output = await consumeResponses(response.body, (text) => {
       try {
-        const preview = isFreeformDrawingEnabled ? partialFreeformDecision(text, prior) : null;
+        const preview = isFreeformDrawingEnabled
+          ? partialFreeformDecision(text, prior, resolveDrawing)
+          : null;
         const next = preview
           ? rebaseMainPreview(preview, currentScene)
           : !isFreeformDrawingEnabled || /"scene"\s*:/.test(text)
@@ -679,6 +767,9 @@ export function createCanvasController(ui: UiStore): CanvasController {
     });
     if (signal.aborted) throw new DOMException('The discussion changed.', 'AbortError');
     const raw = JSON.parse(output);
+    if (isFreeformDrawingEnabled && Array.isArray(raw.drawings)) {
+      raw.drawings = raw.drawings.map(resolveDrawing);
+    }
     const decision =
       isFreeformDrawingEnabled && Array.isArray(raw.drawings)
         ? rebaseMainDecision(raw, prior, committedScene)
@@ -740,7 +831,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
       body: JSON.stringify({
         ...payload,
         sessionKey: temporaryApiKey,
-        visualProtocol: 6,
+        visualProtocol: 7,
       }),
     });
     if (!response.ok) {
@@ -803,7 +894,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
       onReview: (review) => displayVisualReview(review, task),
     });
   }
-  function handleTranscriptChange() {
+  function handleTranscriptChange(stableTranscript = ui.getSnapshot().transcript) {
     isShowingPreparedExample = false;
     sessionStatus.transcript(ui.getSnapshot().transcript, {
       connected: isModelConnected || !!temporaryApiKey,
@@ -819,6 +910,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
       return;
     }
     if (hasModelError) return;
+    if (!stableTranscript.trim()) return;
     if (!isModelConnected && !temporaryApiKey) {
       ui.update({
         renderStatus: 'TRANSCRIPT READY · CONNECT A MODEL',
@@ -831,7 +923,15 @@ export function createCanvasController(ui: UiStore): CanvasController {
     ui.update({
       showModelNotice: false,
     });
-    liveDrawingEngine.submit(ui.getSnapshot().transcript);
+    submitTranscript(stableTranscript);
+  }
+  function submitTranscript(transcript: string) {
+    transcript = transcript.trim();
+    if (!submittedMemoryEpochs.has(transcript))
+      submittedMemoryEpochs.set(transcript, visualMemoryEpoch);
+    while (submittedMemoryEpochs.size > 16)
+      submittedMemoryEpochs.delete(submittedMemoryEpochs.keys().next().value!);
+    liveDrawingEngine.submit(transcript);
   }
   function resetCanvas() {
     hasModelError = false;
@@ -846,7 +946,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
       isThinking: false,
     });
     stopPreparedDemo();
-    pauseListening();
+    pauseListening(false, false);
     liveDrawingEngine.reset();
     isShowingPreparedExample = false;
     transcriptBeforeSpeechTurn = '';
@@ -890,7 +990,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
     setExamplesOpen(false);
     horizontalPan = verticalPan = 0;
     stopPreparedDemo();
-    pauseListening();
+    pauseListening(false, false);
     liveDrawingEngine.reset();
     isShowingPreparedExample = true;
     zoomLevel = 1;
@@ -1240,7 +1340,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
   }
   function showPressureStory() {
     stopPreparedDemo();
-    pauseListening();
+    pauseListening(false, false);
     liveDrawingEngine.reset();
     isShowingPreparedExample = true;
     lastInterpretedTranscript = '';
@@ -1260,6 +1360,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
     showStoryChapter(0);
   }
   function updateMicrophoneControls() {
+    microphoneBroker.setMuted(isMicrophoneMuted);
     recordingController.setMicrophoneMuted(isMicrophoneMuted);
     sessionStatus.microphone(
       isListening,
@@ -1268,13 +1369,16 @@ export function createCanvasController(ui: UiStore): CanvasController {
     );
     ui.update({
       isListening: isListening,
-      microphoneLabel: !BrowserSpeechRecognition
+      isSpeechSupported: canUseSpeech(),
+      microphoneLabel: !canUseSpeech()
         ? 'Type your thought'
-        : isListening
-          ? 'Pause listening'
-          : isMicrophoneMuted
-            ? 'Resume speaking'
-            : 'Start speaking',
+        : ui.getSnapshot().isSpeechConnecting
+          ? 'Connecting speech…'
+          : isListening
+            ? 'Pause listening'
+            : isMicrophoneMuted
+              ? 'Resume speaking'
+              : 'Start speaking',
       isMuteDisabled:
         !isListening && !isMicrophoneMuted && !recordingController.sessionRecorder.hasAudio,
       isMicrophoneMuted: isMicrophoneMuted,
@@ -1285,9 +1389,121 @@ export function createCanvasController(ui: UiStore): CanvasController {
           : 'Start speaking to enable mute',
     });
   }
+  function canUseSpeech() {
+    return ui.getSnapshot().speechProvider === 'realtime'
+      ? isStreamingSpeechAvailable &&
+          typeof RTCPeerConnection !== 'undefined' &&
+          !!navigator.mediaDevices?.getUserMedia
+      : !!BrowserSpeechRecognition;
+  }
+  function stopRealtimeSpeech(shouldDrain: boolean) {
+    const current = realtimeSpeech;
+    if (!current) return;
+    if (!shouldDrain) {
+      speechEpoch++;
+      realtimeSpeech = null;
+      current.dispose();
+      ui.update({ isSpeechConnecting: false });
+      return;
+    }
+    void current
+      .stop({ drain: true })
+      .catch(() => {})
+      .finally(() => {
+        if (realtimeSpeech !== current || isDisposed) return;
+        realtimeSpeech = null;
+        ui.update({ isSpeechConnecting: false });
+      });
+  }
+  async function startRealtimeSpeech() {
+    stopRealtimeSpeech(false);
+    const epoch = ++speechEpoch;
+    const prefix = ui.getSnapshot().transcript.trim();
+    const append = (text: string) => [prefix, text.trim()].filter(Boolean).join(' ');
+    try {
+      const settings = ui.getSnapshot();
+      const config = normalizeTranscriptionConfig({
+        language: settings.speechLanguage,
+        glossary: settings.speechGlossary,
+        context: prefix,
+      });
+      ui.update({ speechSettingsError: '', isSpeechConnecting: true });
+      let lastSpeechStatus = '';
+      const speech = new RealtimeTranscription({
+        acquireMicrophone: () => microphoneBroker.acquire(),
+        async fetchSession({ signal, ...sessionConfig }) {
+          const response = await fetch('/api/transcription/session', {
+            method: 'POST',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(sessionConfig),
+          });
+          const body = await response.json();
+          if (!response.ok) throw Error(body.error || 'AI transcription could not connect.');
+          if (typeof body.value !== 'string' || typeof body.expiresAt !== 'number')
+            throw Error('The transcription service returned an invalid session.');
+          return { value: body.value, expiresAt: body.expiresAt };
+        },
+        onTranscript({ committed, interim, stable }) {
+          if (isDisposed || epoch !== speechEpoch) return;
+          ui.update({ transcript: append([committed, interim].filter(Boolean).join(' ')) });
+          handleTranscriptChange(append(stable));
+        },
+        onState(state) {
+          if (isDisposed || epoch !== speechEpoch) return;
+          if (state.status === lastSpeechStatus && !state.gap && !state.error) return;
+          lastSpeechStatus = state.status;
+          if (state.status === 'error') {
+            realtimeSpeech?.dispose();
+            realtimeSpeech = null;
+            isListening = false;
+            ui.update({
+              isSpeechConnecting: false,
+              microphoneStatus:
+                state.error ||
+                'AI speech stopped. Start again or select Browser speech in session settings.',
+            });
+            updateMicrophoneControls();
+          } else if (state.status === 'connecting') {
+            ui.update({
+              isSpeechConnecting: true,
+              microphoneStatus: state.gap
+                ? 'Speech connection interrupted. Reconnecting; repeat words spoken during the gap.'
+                : 'Connecting AI speech…',
+            });
+            updateMicrophoneControls();
+          } else if (state.status === 'listening') {
+            ui.update({
+              isSpeechConnecting: false,
+              microphoneStatus:
+                state.error || 'AI speech is listening. Technical terms use your glossary.',
+            });
+            updateMicrophoneControls();
+          } else if (state.status === 'idle') {
+            ui.update({ isSpeechConnecting: false });
+          } else if (state.status === 'muted') {
+            ui.update({ isSpeechConnecting: false });
+            updateMicrophoneControls();
+          }
+        },
+      });
+      realtimeSpeech = speech;
+      await speech.start(config);
+    } catch (error) {
+      if (isDisposed || epoch !== speechEpoch) return;
+      isListening = false;
+      ui.update({
+        isSpeechConnecting: false,
+        microphoneStatus: getErrorMessage(error),
+        speechSettingsError: getErrorMessage(error),
+      });
+      updateMicrophoneControls();
+    }
+  }
   function startSpeechRecognition() {
     if (!isListening || isSpeechRecognitionActive) return;
     try {
+      speechRecognition.lang = ui.getSnapshot().speechLanguage || 'en';
       speechRecognition.start();
       isSpeechRecognitionActive = true;
     } catch {
@@ -1300,13 +1516,17 @@ export function createCanvasController(ui: UiStore): CanvasController {
       });
     }
   }
-  function pauseListening(mute = false) {
+  function pauseListening(mute = false, shouldDrain = true) {
     shouldResumeListeningAfterUnmute = isListening;
     isListening = false;
     isMicrophoneMuted = mute || recordingController.sessionRecorder.hasAudio;
     isAcceptingSpeechResults = false;
     shouldRestartRecognition = false;
     clearTimeout(recognitionRestartTimeoutId ?? undefined);
+    if (realtimeSpeech) {
+      if (mute) realtimeSpeech.setMuted(true);
+      else stopRealtimeSpeech(shouldDrain);
+    }
     updateMicrophoneControls();
     if (isSpeechRecognitionActive) {
       try {
@@ -1322,6 +1542,8 @@ export function createCanvasController(ui: UiStore): CanvasController {
     });
   }
   function resumeListening() {
+    const shouldResumeRealtimeSpeech =
+      !!realtimeSpeech && isMicrophoneMuted && shouldResumeListeningAfterUnmute;
     stopPreparedDemo();
     if (isShowingPreparedExample) {
       isCameraFollowingSpeech = true;
@@ -1335,11 +1557,19 @@ export function createCanvasController(ui: UiStore): CanvasController {
       committedScene = createEmptyScene();
       renderScene(committedScene);
     }
-    if (!isSpeechRecognitionActive) transcriptBeforeSpeechTurn = ui.getSnapshot().transcript;
+    if (!isSpeechRecognitionActive) {
+      transcriptBeforeSpeechTurn = ui.getSnapshot().transcript;
+      browserCommittedTranscript = transcriptBeforeSpeechTurn;
+    }
     isMicrophoneMuted = false;
     shouldResumeListeningAfterUnmute = false;
     isListening = true;
     updateMicrophoneControls();
+    if (ui.getSnapshot().speechProvider === 'realtime') {
+      if (realtimeSpeech && shouldResumeRealtimeSpeech) realtimeSpeech.setMuted(false);
+      else void startRealtimeSpeech();
+      return;
+    }
     if (isSpeechRecognitionActive) {
       shouldRestartRecognition = true;
       ui.update({
@@ -1352,7 +1582,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
     speechRecognition = new BrowserSpeechRecognition();
     speechRecognition.continuous = true;
     speechRecognition.interimResults = true;
-    speechRecognition.lang = 'en-US';
+    speechRecognition.lang = ui.getSnapshot().speechLanguage || 'en';
     speechRecognition.onstart = () => {
       isSpeechRecognitionActive = true;
       if (!isListening) {
@@ -1366,7 +1596,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
       }
       isAcceptingSpeechResults = true;
       ui.update({
-        microphoneStatus: 'Listening. Keep thinking out loud.',
+        microphoneStatus: 'Browser speech is listening. Keep thinking out loud.',
       });
     };
     speechRecognition.onresult = (event) => {
@@ -1380,6 +1610,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
       ui.update({
         transcript: (transcriptBeforeSpeechTurn + ' ' + complete + ' ' + interim).trim(),
       });
+      browserCommittedTranscript = (transcriptBeforeSpeechTurn + ' ' + complete).trim();
       handleTranscriptChange();
     };
     speechRecognition.onerror = (event) => {
@@ -1402,7 +1633,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
     speechRecognition.onend = () => {
       isSpeechRecognitionActive = false;
       isAcceptingSpeechResults = false;
-      transcriptBeforeSpeechTurn = ui.getSnapshot().transcript.trim();
+      transcriptBeforeSpeechTurn = browserCommittedTranscript;
       if (isListening || shouldRestartRecognition) {
         shouldRestartRecognition = false;
         recognitionRestartTimeoutId = setTimeout(startSpeechRecognition, 300);
@@ -1447,6 +1678,10 @@ export function createCanvasController(ui: UiStore): CanvasController {
       trafficController.configureTrafficControls(config);
       canManageModel = config.canManageModel !== false;
       isModelConnected = config.configured;
+      isStreamingSpeechAvailable = config.transcription === 'realtime';
+      if (!isStreamingSpeechAvailable && ui.getSnapshot().speechProvider === 'realtime')
+        ui.update({ speechProvider: 'browser' });
+      updateMicrophoneControls();
       modelConnectionSource = config.connectionSource || (isModelConnected ? 'server' : 'none');
       ui.update({
         modelStatus: temporaryApiKey || isModelConnected ? 'connected' : 'missing',
@@ -1712,7 +1947,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
   };
   const toggleMute = () => {
     if (isMicrophoneMuted) {
-      if (BrowserSpeechRecognition && shouldResumeListeningAfterUnmute) resumeListening();
+      if (canUseSpeech() && shouldResumeListeningAfterUnmute) resumeListening();
       else {
         isMicrophoneMuted = false;
         updateMicrophoneControls();
@@ -1729,7 +1964,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
       transcript,
     });
     stopPreparedDemo();
-    if (isSpeechRecognitionActive && isListening) pauseListening();
+    if (realtimeSpeech || (isSpeechRecognitionActive && isListening)) pauseListening(false, false);
     transcriptBeforeSpeechTurn = ui.getSnapshot().transcript;
     // A manual rewrite invalidates any response for the replaced discussion.
     if (
@@ -1740,7 +1975,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
     handleTranscriptChange();
   };
   function toggleMicrophone() {
-    if (!BrowserSpeechRecognition) return;
+    if (!canUseSpeech()) return;
     if (isListening) pauseListening();
     else resumeListening();
   }
@@ -1766,7 +2001,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
       ui.getSnapshot().transcript.trim()
     ) {
       liveDrawingEngine.reset();
-      liveDrawingEngine.submit(ui.getSnapshot().transcript);
+      submitTranscript(ui.getSnapshot().transcript);
     }
   }
   function listen<EventName extends keyof WindowEventMap>(
@@ -1788,6 +2023,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
     isListening = false;
     isAcceptingSpeechResults = false;
     shouldRestartRecognition = false;
+    stopRealtimeSpeech(false);
     if (speechRecognition) {
       speechRecognition.onend = null;
       speechRecognition.onresult = null;
@@ -1799,6 +2035,9 @@ export function createCanvasController(ui: UiStore): CanvasController {
     }
     liveDrawingEngine.reset();
     backgroundPainters.reset();
+    componentMemory.dispose();
+    reviewMemoryEpochs.clear();
+    submittedMemoryEpochs.clear();
     sessionStatus.dispose();
     trafficController.dispose();
     for (const cleanup of cleanups) cleanup();
@@ -1807,6 +2046,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
     }
     pendingLayoutFrames.clear();
     await recordingController.dispose();
+    microphoneBroker.dispose();
     painterCursorOverlay.clear();
     sceneRenderer.clear();
     if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(canvasCamera.frame ?? 0);
@@ -1846,6 +2086,57 @@ export function createCanvasController(ui: UiStore): CanvasController {
       replayAnimation,
       toggleMute,
       updateTranscript,
+      setSpeechProvider(provider) {
+        if (!['realtime', 'browser'].includes(provider)) return;
+        pauseListening(false, false);
+        ui.update({ speechProvider: provider, speechSettingsError: '' });
+        saveLocalSetting('wordsmith-speech-provider', provider);
+        updateMicrophoneControls();
+      },
+      setSpeechLanguage(language) {
+        try {
+          const config = normalizeTranscriptionConfig({
+            language,
+            glossary: ui.getSnapshot().speechGlossary,
+          });
+          ui.update({ speechLanguage: config.language, speechSettingsError: '' });
+          saveLocalSetting('wordsmith-speech-language', language);
+        } catch (error) {
+          ui.update({ speechSettingsError: getErrorMessage(error) });
+        }
+      },
+      setSpeechGlossary(glossary) {
+        ui.update({ speechGlossary: glossary });
+        try {
+          normalizeTranscriptionConfig({ language: ui.getSnapshot().speechLanguage, glossary });
+          ui.update({ speechSettingsError: '' });
+          saveLocalSetting('wordsmith-speech-glossary', glossary);
+        } catch (error) {
+          ui.update({ speechSettingsError: getErrorMessage(error) });
+        }
+      },
+      toggleVisualMemory() {
+        isVisualMemoryEnabled = !isVisualMemoryEnabled;
+        saveLocalSetting('wordsmith-visual-memory', isVisualMemoryEnabled ? 'on' : 'off');
+        ui.update({ isVisualMemoryEnabled });
+      },
+      async clearVisualMemory() {
+        if (isClearingVisualMemory) return;
+        isClearingVisualMemory = true;
+        visualMemoryEpoch++;
+        try {
+          await componentMemory.clear();
+          ui.update({ visualMemoryMessage: 'Saved parts forgotten.' });
+        } catch {
+          ui.update({
+            visualMemoryMessage:
+              'Device storage could not be cleared. Close other Wordsmith tabs and try again.',
+          });
+        } finally {
+          observedMemoryClearEpoch = componentMemory.clearEpoch;
+          isClearingVisualMemory = false;
+        }
+      },
       toggleMicrophone,
       selectLayout,
       setFreeformMode: setDrawingMode,

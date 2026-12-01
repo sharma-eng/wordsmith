@@ -19,7 +19,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
-    "test:react": "node tests/browser-react.cts"
+    "test:react": "node tests/browser-react.cts",
+    "test:quality": "node tests/browser-quality.cts"
   },
   "dependencies": {
     "pixi.js": "8.23.0",

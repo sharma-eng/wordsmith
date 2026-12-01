@@ -305,15 +305,86 @@ export function SessionPanel({ state, actions }: ControlProps) {
           </details>
         </div>
       </section>
+      <details className="session-settings" id="session-settings">
+        <summary>Speech &amp; visual memory</summary>
+        <label htmlFor="speech-provider">Speech recognition</label>
+        <select
+          id="speech-provider"
+          value={state.speechProvider}
+          onChange={(event) => actions?.setSpeechProvider(event.currentTarget.value)}
+        >
+          <option value="realtime">AI streaming</option>
+          <option value="browser">Browser speech</option>
+        </select>
+        <label htmlFor="speech-language">Language</label>
+        <select
+          id="speech-language"
+          value={state.speechLanguage}
+          onChange={(event) => actions?.setSpeechLanguage(event.currentTarget.value)}
+        >
+          <option value="">Auto detect</option>
+          <option value="en">English</option>
+          <option value="es">Spanish</option>
+          <option value="fr">French</option>
+          <option value="de">German</option>
+          <option value="hi">Hindi</option>
+          <option value="ja">Japanese</option>
+          <option value="zh">Chinese</option>
+        </select>
+        <label htmlFor="speech-glossary">Names &amp; technical terms</label>
+        <textarea
+          id="speech-glossary"
+          rows={2}
+          placeholder="Wordsmith, PixiJS, Kubernetes"
+          value={state.speechGlossary}
+          onChange={(event) => actions?.setSpeechGlossary(event.currentTarget.value)}
+          aria-describedby="speech-settings-note"
+        />
+        <p id="speech-settings-note">
+          Separate terms with commas. Changes apply when you next start listening. AI streaming
+          sends microphone audio to OpenAI.
+        </p>
+        <p role="status" hidden={!state.speechSettingsError}>
+          {state.speechSettingsError}
+        </p>
+        <div className="memory-controls">
+          <label>
+            <input
+              id="visual-memory"
+              type="checkbox"
+              checked={state.isVisualMemoryEnabled}
+              onChange={() => actions?.toggleVisualMemory()}
+            />
+            Reuse reviewed visuals
+          </label>
+          <span id="component-memory-count">
+            {state.componentCount} saved {state.componentCount === 1 ? 'part' : 'parts'}
+          </span>
+          <button
+            id="clear-visual-memory"
+            className="text-control"
+            onClick={() => void actions?.clearVisualMemory()}
+          >
+            Forget saved parts
+          </button>
+        </div>
+        <p>
+          Reviewed drawings and isolated parts stay on this device. Exact matches can be reused
+          while new ideas are drawn freely.
+        </p>
+        <p role="status" hidden={!state.visualMemoryMessage}>
+          {state.visualMemoryMessage}
+        </p>
+      </details>
       <RecordingControls
         recording={state.recording}
         audioMode={state.recordingAudioMode}
         actions={actions}
       />
       <p className="panel-note session-privacy">
-        Your model receives the transcript. Recordings stay on this device. Basic visit counts use
-        an anonymous browser cookie; no speech, recordings or IP addresses are stored in traffic
-        data.
+        Your model receives the transcript and, with AI speech, microphone audio. Recordings stay on
+        this device. Basic visit counts use an anonymous browser cookie; no speech, recordings or IP
+        addresses are stored in traffic data.
       </p>
     </aside>
   );

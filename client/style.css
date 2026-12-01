@@ -1432,7 +1432,7 @@ body[data-rich='true'] #follow[aria-pressed='true']:before {
   max-height: none;
   padding: 20px 22px;
   gap: 0;
-  overflow: hidden;
+  overflow-y: auto;
 }
 .session-panel-title {
   display: flex;
@@ -1452,12 +1452,13 @@ body[data-rich='true'] #follow[aria-pressed='true']:before {
   white-space: nowrap;
 }
 .session-transcript {
-  min-height: 120px;
-  flex: 1;
+  min-height: 200px;
+  flex: 1 0 200px;
   display: flex;
   flex-direction: column;
 }
 .session-section-heading {
+  flex-shrink: 0;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1855,6 +1856,56 @@ body[data-rich='true'] #follow[aria-pressed='true']:before {
   max-height: 42vh;
   overflow: auto;
   margin: 18px 0;
+}
+.session-settings {
+  flex: none;
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 14px;
+  font: 11px/1.6 var(--sans);
+}
+.session-settings summary {
+  color: var(--muted);
+  cursor: pointer;
+  margin-bottom: 10px;
+}
+.session-settings > label {
+  display: block;
+  margin-top: 10px;
+}
+.session-settings select,
+.session-settings textarea {
+  width: 100%;
+  margin-top: 4px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  border-radius: 5px;
+  padding: 7px 8px;
+  font: 11px/1.6 var(--sans);
+}
+.session-settings textarea {
+  resize: vertical;
+  min-height: 54px;
+}
+.session-settings p,
+.memory-controls > span {
+  color: var(--muted);
+  font-size: 10px;
+}
+.memory-controls {
+  display: grid;
+  gap: 5px;
+  margin-top: 14px;
+}
+.memory-controls label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.memory-controls button {
+  justify-self: start;
+  font-size: 10px;
 }
 .traffic-device {
   display: flex;

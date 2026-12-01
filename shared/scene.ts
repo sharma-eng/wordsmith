@@ -91,6 +91,7 @@ export interface Drawing extends Bounds {
   label: string;
   description: string;
   primitives: Primitive[];
+  parts?: import('./components.ts').ComponentPart[];
 }
 
 export interface Scene {

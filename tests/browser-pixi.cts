@@ -34,6 +34,7 @@ const { chromium } = require('playwright');
     let reply = pressureStory.stages[0].scene;
     page.on('pageerror', (e) => errors.push(e.message));
     await page.addInitScript(() => {
+      localStorage.setItem('wordsmith-speech-provider', 'browser');
       window.SpeechRecognition = class {
         constructor() {
           window.testSpeech = this;
