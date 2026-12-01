@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Graphics, GraphicsPath } from 'pixi.js';
 import {
   freeformPrimitiveSchema,
+  freeformLimits,
   freeformDrawingSchema,
   freeformDecisionSchema,
   freeformRefinementSchema,
@@ -367,7 +368,7 @@ test('unsafe commands, nonfinite numbers, oversized geometry and unbounded paths
       height: 300,
     }),
   );
-  assert.throws(() => validateFreeformDrawing({ ...mountain(), x: 5900 }));
+  assert.throws(() => validateFreeformDrawing({ ...mountain(), x: freeformLimits.extent - 100 }));
   assert.throws(() =>
     validateFreeformDrawing({
       ...mountain(),
@@ -375,7 +376,14 @@ test('unsafe commands, nonfinite numbers, oversized geometry and unbounded paths
     }),
   );
   assert.throws(() =>
-    validateFreeformScene({ title: '', type: 'freeform', drawings: Array(17).fill(mountain()) }),
+    validateFreeformScene({
+      title: '',
+      type: 'freeform',
+      drawings: Array.from({ length: freeformLimits.scopes + 1 }, (_, index) => ({
+        ...mountain(),
+        id: `topic-${index}`,
+      })),
+    }),
   );
   assert.throws(() =>
     validateFreeformDrawing({
@@ -388,6 +396,30 @@ test('unsafe commands, nonfinite numbers, oversized geometry and unbounded paths
   assert.throws(() =>
     validateFreeformPrimitive(mark('bad', 'path', { path: 'M0 0' + ' l1 1'.repeat(700) })),
   );
+});
+
+test('a longer meeting can add a later topic while preserving earlier drawings', () => {
+  const earlierDrawings = Array.from({ length: 17 }, (_, index) => ({
+    ...mountain(),
+    id: `topic-${index}`,
+    y: index * 350,
+  }));
+  const previous = validateFreeformScene({
+    title: 'Product design review',
+    type: 'freeform',
+    drawings: earlierDrawings,
+  });
+  const latestTopic = {
+    ...mountain(),
+    id: 'follow-up-tests',
+    label: 'Follow-up tests',
+    y: 6500,
+  };
+  const next = applyFreeformDecision(decision([latestTopic]), previous).scene;
+
+  assert.equal(next.drawings.length, 18);
+  assert.deepEqual(next.drawings.slice(0, 17), earlierDrawings);
+  assert.deepEqual(next.drawings.at(-1), latestTopic);
 });
 
 test('background refinements edit real vector geometry but preserve facts and scope ownership', () => {

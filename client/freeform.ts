@@ -187,11 +187,11 @@ export const freeformRefinementSchema = {
   },
   required: ['action', 'scope_id', 'base_version', 'primitives', 'remove_ids'],
 };
-const freeformLimits = {
-  scopes: 16,
+export const freeformLimits = {
+  scopes: 32,
   primitives: 80,
   total: 640,
-  extent: 6000,
+  extent: 12000,
   margin: 64,
   path: 4096,
   text: 500,

@@ -12,7 +12,11 @@ import { validateScene, sceneText } from '../client/scene.ts';
 import { validateRichScene, richLayouts } from '../client/rich-scene.ts';
 import { validateBehaviorScene } from '../client/behaviors.ts';
 import { validateExplanationScene } from '../client/explanations.ts';
-import { validateFreeformScene, validateFreeformDrawing } from '../client/freeform.ts';
+import {
+  freeformLimits,
+  validateFreeformScene,
+  validateFreeformDrawing,
+} from '../client/freeform.ts';
 import { validateQualityImage, validateQualityCandidate } from '../client/visual-quality.ts';
 import { visualModelRoutes, visualReasoning } from './model-routing.ts';
 import {
@@ -476,6 +480,7 @@ export async function handleRequest(
       requestBody.changeStart <= requestBody.transcript?.length
         ? requestBody.changeStart
         : 0;
+    const previousDrawings = previous.drawings ?? [];
     const visualInput: Record<string, unknown> =
       isRefinementRequest || isReviewRequest
         ? {
@@ -522,9 +527,25 @@ export async function handleRequest(
                 ? {
                     title: previous.title,
                     type: 'freeform',
-                    drawings: previous.drawings,
+                    drawings: previousDrawings,
                   }
                 : previous,
+              ...(isFreeformRequest
+                ? {
+                    workspace_budget: {
+                      maximum_drawings: freeformLimits.scopes,
+                      remaining_drawings: freeformLimits.scopes - previousDrawings.length,
+                      maximum_primitives: freeformLimits.total,
+                      remaining_primitives:
+                        freeformLimits.total -
+                        previousDrawings.reduce(
+                          (total, drawing) => total + drawing.primitives.length,
+                          0,
+                        ),
+                      coordinate_extent: freeformLimits.extent,
+                    },
+                  }
+                : {}),
               change_type: ['addition', 'revision', 'presentation'].includes(requestBody.changeType)
                 ? requestBody.changeType
                 : 'revision',
