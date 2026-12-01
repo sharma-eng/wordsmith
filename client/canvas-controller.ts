@@ -711,6 +711,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
     transcript: string,
     signal: AbortSignal,
     onPartial: (decision: SceneDecision) => void,
+    drawingRepair?: { attempt: number; reason: string; rejectedPatch: string },
   ): Promise<SceneDecision> {
     activeMemoryEpoch = submittedMemoryEpochs.get(transcript) ?? visualMemoryEpoch;
     const prior = committedScene;
@@ -755,6 +756,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
         components: offeredComponents,
         changeStart: change?.start ?? transcript.length,
         changeType: layoutChanged ? 'presentation' : change!.type,
+        ...(drawingRepair ? { drawingRepair } : {}),
       }),
     });
     if (!response.ok) {
@@ -787,13 +789,26 @@ export function createCanvasController(ui: UiStore): CanvasController {
     });
     if (signal.aborted) throw new DOMException('The discussion changed.', 'AbortError');
     const raw = JSON.parse(output);
-    if (isFreeformDrawingEnabled && Array.isArray(raw.drawings)) {
-      raw.drawings = raw.drawings.map(resolveDrawing);
+    let decision: SceneDecision;
+    try {
+      if (isFreeformDrawingEnabled && Array.isArray(raw.drawings)) {
+        raw.drawings = raw.drawings.map(resolveDrawing);
+      }
+      decision =
+        isFreeformDrawingEnabled && Array.isArray(raw.drawings)
+          ? rebaseMainDecision(raw, prior, committedScene)
+          : readVisualDecision(raw, prior);
+    } catch (error) {
+      const attempt = (drawingRepair?.attempt ?? 0) + 1;
+      if (!isFreeformDrawingEnabled || attempt > 2 || signal.aborted) throw error;
+      const reason = getErrorMessage(error);
+      emitQualityEvent('wordsmith:drawing-repair', { attempt, reason });
+      return generateScene(transcript, signal, onPartial, {
+        attempt,
+        reason,
+        rejectedPatch: output.slice(0, 24000),
+      });
     }
-    const decision =
-      isFreeformDrawingEnabled && Array.isArray(raw.drawings)
-        ? rebaseMainDecision(raw, prior, committedScene)
-        : readVisualDecision(raw, prior);
     lastInterpretedTranscript = transcript;
     lastInterpretedLayout = requestedLayout;
     return decision;

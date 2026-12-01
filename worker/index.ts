@@ -565,6 +565,17 @@ export async function handleRequest(
       color_policy:
         'Vector colors are canonical. The renderer adapts ink/surfaces and contrast for this appearance while preserving semantic hues. Judge the actual supplied pixels; do not infer facts from theme colors.',
     };
+    if (
+      isFreeformRequest &&
+      !isRefinementRequest &&
+      !isReviewRequest &&
+      typeof requestBody.drawingRepair?.reason === 'string' &&
+      typeof requestBody.drawingRepair?.rejectedPatch === 'string'
+    )
+      visualInput.correction_request = {
+        validation_error: sceneText(requestBody.drawingRepair.reason).slice(0, 600),
+        rejected_patch: requestBody.drawingRepair.rejectedPatch.slice(0, 24000),
+      };
     if (isComponentRequest && !isRefinementRequest && !isReviewRequest)
       visualInput.reusable_components = componentManifests;
     const userContent =

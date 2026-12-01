@@ -35,6 +35,8 @@ const { chromium } = require('playwright');
   const errors = [];
   const calls = [];
   let reused = 0;
+  let invalidDrawingSent = false;
+  let invalidDrawingRepaired = false;
   let wireBytes = 0;
   let expandedBytes = 0;
   let shouldHoldReview = false;
@@ -168,36 +170,63 @@ const { chromium } = require('playwright');
                   },
                 };
               } else {
-                const match = input.reusable_components?.find((c) => c.name.includes('sails'));
-                if (match && input.latest_change.includes('again')) {
-                  const copy = {
-                    ...boat,
-                    id: 'boat-copy',
-                    x: 620,
-                    y: 105,
-                    primitives: [
-                      { id: 'second-boat', kind: 'reuse', component_id: match.id, x: 0, y: 0 },
-                    ],
-                    parts: [],
-                  };
+                if (!invalidDrawingSent) {
+                  invalidDrawingSent = true;
+                  const invalidBoat = structuredClone(boat);
+                  invalidBoat.primitives[0].x = boat.width + 5000;
                   result = {
                     action: 'update',
                     title: scene.title,
-                    drawings: [copy],
+                    drawings: [invalidBoat],
                     remove_ids: [],
-                    focus_ids: ['boat-copy'],
+                    focus_ids: [boat.id],
                   };
-                  reused++;
-                  wireBytes = JSON.stringify(copy).length;
-                  expandedBytes = JSON.stringify({ ...copy, primitives: boat.primitives }).length;
-                } else
+                } else if (input.correction_request) {
+                  assert.match(
+                    input.correction_request.validation_error,
+                    /outside its drawing scope/,
+                  );
+                  assert.ok(JSON.parse(input.correction_request.rejected_patch).drawings.length);
+                  invalidDrawingRepaired = true;
                   result = {
                     action: 'update',
                     title: scene.title,
                     drawings: scene.drawings,
                     remove_ids: [],
-                    focus_ids: scene.drawings.map((d) => d.id),
+                    focus_ids: [boat.id],
                   };
+                } else {
+                  const match = input.reusable_components?.find((c) => c.name.includes('sails'));
+                  if (match && input.latest_change.includes('again')) {
+                    const copy = {
+                      ...boat,
+                      id: 'boat-copy',
+                      x: 620,
+                      y: 105,
+                      primitives: [
+                        { id: 'second-boat', kind: 'reuse', component_id: match.id, x: 0, y: 0 },
+                      ],
+                      parts: [],
+                    };
+                    result = {
+                      action: 'update',
+                      title: scene.title,
+                      drawings: [copy],
+                      remove_ids: [],
+                      focus_ids: ['boat-copy'],
+                    };
+                    reused++;
+                    wireBytes = JSON.stringify(copy).length;
+                    expandedBytes = JSON.stringify({ ...copy, primitives: boat.primitives }).length;
+                  } else
+                    result = {
+                      action: 'update',
+                      title: scene.title,
+                      drawings: scene.drawings,
+                      remove_ids: [],
+                      focus_ids: scene.drawings.map((d) => d.id),
+                    };
+                }
               }
               return new Response(
                 `data: ${JSON.stringify({ type: 'response.output_text.delta', delta: JSON.stringify(result) })}\n\ndata: ${JSON.stringify({ type: 'response.completed' })}\n\n`,
@@ -258,6 +287,11 @@ const { chromium } = require('playwright');
     }, sentence);
     await page.waitForFunction(
       () => document.querySelectorAll('[data-freeform-scope]').length === 4,
+    );
+    assert.equal(
+      invalidDrawingRepaired,
+      true,
+      'Invalid model geometry is repaired without interrupting speech.',
     );
     await page.waitForFunction(
       () =>
