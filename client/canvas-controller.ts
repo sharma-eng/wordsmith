@@ -110,6 +110,10 @@ export function createCanvasController(ui: UiStore): CanvasController {
   let realtimeSpeech: RealtimeTranscription | null = null;
   let speechEpoch = 0;
   let isStreamingSpeechAvailable = false;
+  let preferredSpeechTransport: 'webrtc' | 'websocket' =
+    readLocalSetting('wordsmith-speech-transport', 'webrtc') === 'websocket'
+      ? 'websocket'
+      : 'webrtc';
   let browserCommittedTranscript = '';
   const microphoneBroker = new MicrophoneBroker();
   let hasModelError = false;
@@ -1392,7 +1396,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
   function canUseSpeech() {
     return ui.getSnapshot().speechProvider === 'realtime'
       ? isStreamingSpeechAvailable &&
-          typeof RTCPeerConnection !== 'undefined' &&
+          (typeof RTCPeerConnection !== 'undefined' || typeof WebSocket !== 'undefined') &&
           !!navigator.mediaDevices?.getUserMedia
       : !!BrowserSpeechRecognition;
   }
@@ -1430,6 +1434,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
       ui.update({ speechSettingsError: '', isSpeechConnecting: true });
       let lastSpeechStatus = '';
       const speech = new RealtimeTranscription({
+        preferredTransport: preferredSpeechTransport,
         acquireMicrophone: () => microphoneBroker.acquire(),
         async fetchSession({ signal, ...sessionConfig }) {
           const response = await fetch('/api/transcription/session', {
@@ -1467,12 +1472,18 @@ export function createCanvasController(ui: UiStore): CanvasController {
           } else if (state.status === 'connecting') {
             ui.update({
               isSpeechConnecting: true,
-              microphoneStatus: state.gap
-                ? 'Speech connection interrupted. Reconnecting; repeat words spoken during the gap.'
-                : 'Connecting AI speech…',
+              microphoneStatus:
+                state.error ||
+                (state.gap
+                  ? 'Speech connection interrupted. Reconnecting; repeat words spoken during the gap.'
+                  : 'Connecting AI speech…'),
             });
             updateMicrophoneControls();
           } else if (state.status === 'listening') {
+            if (realtimeSpeech) {
+              preferredSpeechTransport = realtimeSpeech.transport;
+              saveLocalSetting('wordsmith-speech-transport', preferredSpeechTransport);
+            }
             ui.update({
               isSpeechConnecting: false,
               microphoneStatus:

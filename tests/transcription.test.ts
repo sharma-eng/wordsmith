@@ -11,6 +11,7 @@ import { TranscriptLedger } from '../client/transcript-ledger.ts';
 import { RealtimeTranscription } from '../client/realtime-transcription.ts';
 import type { TranscriptionState } from '../client/realtime-transcription.ts';
 import type { TranscriptSnapshot } from '../client/transcript-ledger.ts';
+import { TranscriptionSocket } from '../client/transcription-socket.ts';
 
 const wait = (ms = 0) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 async function until(check: () => boolean, milliseconds = 1000): Promise<void> {
@@ -75,6 +76,7 @@ class PeerFixture extends EventTarget {
   remoteDescription: RTCSessionDescriptionInit | null = null;
   readonly tracks: MediaStreamTrack[] = [];
   autoOpen = true;
+  onRemote?: () => void;
   addTrack(track: MediaStreamTrack) {
     this.tracks.push(track);
   }
@@ -91,6 +93,7 @@ class PeerFixture extends EventTarget {
   async setRemoteDescription(answer: RTCSessionDescriptionInit) {
     this.remoteDescription = answer;
     this.connectionState = 'connected';
+    this.onRemote?.();
     if (this.autoOpen) this.channel.open();
   }
   fail() {
@@ -101,6 +104,112 @@ class PeerFixture extends EventTarget {
     this.connectionState = 'closed';
     this.dispatchEvent(new Event('connectionstatechange'));
   }
+}
+
+class SocketFixture extends EventTarget {
+  readyState = 0;
+  bufferedAmount = 0;
+  readonly sent: Record<string, unknown>[] = [];
+  onSend?: (value: Record<string, unknown>) => void;
+  send(text: string) {
+    const value = JSON.parse(text) as Record<string, unknown>;
+    this.sent.push(value);
+    this.onSend?.(value);
+  }
+  open() {
+    this.readyState = 1;
+    this.dispatchEvent(new Event('open'));
+  }
+  message(value: unknown) {
+    this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(value) }));
+  }
+  close() {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.dispatchEvent(new Event('close'));
+  }
+}
+
+function fallbackFixture({
+  mode = 'stalled',
+  preferredTransport = 'webrtc',
+}: {
+  mode?:
+    | 'stalled'
+    | 'network'
+    | 'active'
+    | '401'
+    | '429'
+    | '400'
+    | 'credentials'
+    | 'permission'
+    | 'configuration';
+  preferredTransport?: 'webrtc' | 'websocket';
+} = {}) {
+  const peers: PeerFixture[] = [],
+    sockets: ChannelFixture[] = [];
+  const states: TranscriptionState[] = [],
+    snapshots: TranscriptSnapshot[] = [];
+  const releases: number[] = [];
+  let credentials = 0;
+  const client = new RealtimeTranscription({
+    async acquireMicrophone() {
+      if (mode === 'permission') throw new DOMException('Denied', 'NotAllowedError');
+      const index = releases.length;
+      releases.push(0);
+      return {
+        stream: streamType(new StreamFixture([new TrackFixture()])),
+        release() {
+          releases[index]++;
+        },
+      };
+    },
+    async fetchSession() {
+      credentials++;
+      if (mode === 'credentials') throw Error('Speech credentials were rejected.');
+      return { value: 'ephemeral-fixture-' + credentials, expiresAt: Date.now() + 60000 };
+    },
+    async request() {
+      if (mode === 'network') throw new TypeError('Network failure');
+      return new Response('v=0\r\nfixture-answer', {
+        status: ['401', '429', '400'].includes(mode) ? Number(mode) : 200,
+      });
+    },
+    createPeerConnection() {
+      const peer = new PeerFixture();
+      peer.autoOpen = mode === 'active';
+      if (mode === 'configuration')
+        peer.onRemote = () =>
+          peer.channel.message({ type: 'session.created', session: { type: 'realtime' } });
+      peers.push(peer);
+      return peer as unknown as RTCPeerConnection;
+    },
+    createSocketTransport(options) {
+      assert.equal(options.credential.value, 'ephemeral-fixture-' + credentials);
+      const channel = new ChannelFixture();
+      channel.open();
+      sockets.push(channel);
+      return channel;
+    },
+    createAudioContext: () => null,
+    preferredTransport,
+    onState: (state) => states.push(state),
+    onTranscript: (snapshot) => snapshots.push(snapshot),
+    connectionTimeoutMilliseconds: 20,
+    reconnectDelayMilliseconds: 5,
+    drainTimeoutMilliseconds: 30,
+  });
+  return {
+    client,
+    peers,
+    sockets,
+    states,
+    snapshots,
+    releases,
+    get credentials() {
+      return credentials;
+    },
+  };
 }
 
 function speechFixture({ autoOpen = true, analyser = false } = {}) {
@@ -721,4 +830,287 @@ test('normal stop flushes quiet buffered audio after the minimum age but skips s
   await stopping;
   assert.equal(f.snapshots.at(-1)?.committed, 'Quiet finalization works.');
   assert.equal(f.states.at(-1)?.status, 'idle');
+});
+
+test('RTC startup timeout and signaling network failure automatically select a fresh socket credential', async (t) => {
+  for (const mode of ['stalled', 'network'] as const) {
+    const f = fallbackFixture({ mode });
+    t.after(() => f.client.dispose());
+    await f.client.start(normalizeTranscriptionConfig({ glossary: ['PostgreSQL'] }));
+    assert.equal(f.client.transport, 'websocket');
+    assert.equal(f.credentials, 2);
+    assert.equal(f.sockets.length, 1);
+    assert.equal(f.releases[0], 1);
+    assert.equal(f.states.at(-1)?.status, 'listening');
+    assert.ok(
+      f.states.some(
+        (state) =>
+          state.status === 'connecting' && state.error?.includes('another speech connection'),
+      ),
+    );
+    assert.ok(!f.states.some((state) => state.status === 'error'));
+    f.sockets[0].message({
+      type: 'input_audio_buffer.committed',
+      item_id: 'socket-turn',
+      previous_item_id: null,
+    });
+    f.sockets[0].message({
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'socket-turn',
+      transcript: 'Use PostgreSQL.',
+    });
+    assert.equal(f.snapshots.at(-1)?.committed, 'Use PostgreSQL.');
+    await f.client.stop({ drain: false });
+  }
+});
+
+test('permission, credential, auth, quota and configuration errors never trigger another transport', async (t) => {
+  for (const mode of ['permission', 'credentials', '401', '429', '400', 'configuration'] as const) {
+    const f = fallbackFixture({ mode });
+    t.after(() => f.client.dispose());
+    await assert.rejects(f.client.start(normalizeTranscriptionConfig({})));
+    assert.equal(f.sockets.length, 0, mode);
+    assert.ok(f.credentials <= 1, mode);
+    assert.equal(f.states.at(-1)?.status, 'error', mode);
+  }
+});
+
+test('an established RTC failure changes to socket, keeps finalized words, and later reconnects stay socket', async (t) => {
+  const f = fallbackFixture({ mode: 'active' });
+  t.after(() => f.client.dispose());
+  await f.client.start(normalizeTranscriptionConfig({}));
+  f.peers[0].channel.message({
+    type: 'input_audio_buffer.committed',
+    item_id: 'before',
+    previous_item_id: null,
+  });
+  f.peers[0].channel.message({
+    type: 'conversation.item.input_audio_transcription.completed',
+    item_id: 'before',
+    transcript: 'Keep the first thought.',
+  });
+  f.peers[0].fail();
+  await until(() => f.sockets.length === 1 && f.states.at(-1)?.status === 'listening');
+  assert.equal(f.client.transport, 'websocket');
+  assert.equal(f.peers.length, 1);
+  f.sockets[0].close();
+  await until(() => f.sockets.length === 2 && f.states.at(-1)?.status === 'listening');
+  assert.equal(f.peers.length, 1);
+  assert.equal(f.credentials, 3);
+  f.sockets[1].message({
+    type: 'input_audio_buffer.committed',
+    item_id: 'after',
+    previous_item_id: null,
+  });
+  f.sockets[1].message({
+    type: 'conversation.item.input_audio_transcription.completed',
+    item_id: 'after',
+    transcript: 'Continue with another thought.',
+  });
+  assert.equal(
+    f.snapshots.at(-1)?.committed,
+    'Keep the first thought. Continue with another thought.',
+  );
+  assert.ok(f.states.some((state) => state.gap));
+  await f.client.stop({ drain: false });
+});
+
+test('remembered socket preference skips RTC and a stop before the RTC timeout cancels fallback', async (t) => {
+  const direct = fallbackFixture({ preferredTransport: 'websocket' });
+  t.after(() => direct.client.dispose());
+  await direct.client.start(normalizeTranscriptionConfig({}));
+  assert.equal(direct.peers.length, 0);
+  assert.equal(direct.credentials, 1);
+  await direct.client.stop({ drain: false });
+  const stopped = fallbackFixture();
+  t.after(() => stopped.client.dispose());
+  const starting = stopped.client.start(normalizeTranscriptionConfig({}));
+  await until(() => !!stopped.peers[0]?.remoteDescription);
+  await stopped.client.stop({ drain: false });
+  await starting;
+  await wait(30);
+  assert.equal(stopped.sockets.length, 0);
+  assert.equal(stopped.credentials, 1);
+  assert.equal(stopped.states.at(-1)?.status, 'idle');
+});
+
+test('socket PCM is ordered before commit, the muted tail is flushed, and new muted audio is withheld', async () => {
+  const socket = new SocketFixture(),
+    abort = new AbortController();
+  let onAudio: ((bytes: Uint8Array) => void) | undefined,
+    stops = 0;
+  const channel = new TranscriptionSocket({
+    credential: { value: 'socket-fixture-only', expiresAt: Date.now() + 60000 },
+    config: normalizeTranscriptionConfig({}),
+    stream: streamType(new StreamFixture([new TrackFixture()])),
+    context: {} as AudioContext,
+    signal: abort.signal,
+    createSocket(url, protocols) {
+      assert.equal(url, 'wss://api.openai.com/v1/realtime?intent=transcription');
+      assert.deepEqual(protocols, ['realtime', 'openai-insecure-api-key.socket-fixture-only']);
+      return socket;
+    },
+    async startAudio(_stream, _context, deliver) {
+      onAudio = deliver;
+      return {
+        async flush() {
+          deliver(new Uint8Array([3, 4]));
+          await wait();
+          deliver(new Uint8Array([5, 6]));
+        },
+        stop() {
+          stops++;
+        },
+      };
+    },
+  });
+  socket.open();
+  await until(() => channel.readyState === 'open');
+  channel.setMuted(false);
+  onAudio?.(new Uint8Array([1, 2]));
+  channel.setMuted(true);
+  onAudio?.(new Uint8Array([9, 9]));
+  channel.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
+  channel.send(
+    JSON.stringify({
+      type: 'session.update',
+      session: createTranscriptionSession(normalizeTranscriptionConfig({ glossary: ['Redis'] })),
+    }),
+  );
+  await until(() => socket.sent.length === 6);
+  assert.deepEqual(
+    socket.sent.map((event) => event.type),
+    [
+      'session.update',
+      'input_audio_buffer.append',
+      'input_audio_buffer.append',
+      'input_audio_buffer.append',
+      'input_audio_buffer.commit',
+      'session.update',
+    ],
+  );
+  assert.deepEqual(
+    socket.sent
+      .filter((event) => event.type === 'input_audio_buffer.append')
+      .map((event) => [...Buffer.from(String(event.audio), 'base64')]),
+    [
+      [1, 2],
+      [3, 4],
+      [5, 6],
+    ],
+  );
+  const count = socket.sent.length;
+  onAudio?.(new Uint8Array([9, 9]));
+  assert.equal(socket.sent.length, count);
+  abort.abort();
+  assert.equal(channel.readyState, 'closed');
+  assert.equal(stops, 1);
+});
+
+test('socket backpressure and worklet failures close capture explicitly instead of silently dropping audio', async () => {
+  for (const reason of ['backpressure', 'processor'] as const) {
+    const socket = new SocketFixture();
+    let onAudio: ((bytes: Uint8Array) => void) | undefined;
+    let processorError: ((error: Error) => void) | undefined,
+      errors = 0,
+      stops = 0;
+    const channel = new TranscriptionSocket({
+      credential: { value: 'fixture', expiresAt: Date.now() + 60000 },
+      config: normalizeTranscriptionConfig({}),
+      stream: streamType(new StreamFixture([new TrackFixture()])),
+      context: {} as AudioContext,
+      signal: new AbortController().signal,
+      createSocket: () => socket,
+      async startAudio(_stream, _context, deliver, onError) {
+        onAudio = deliver;
+        processorError = onError;
+        return {
+          async flush() {},
+          stop() {
+            stops++;
+          },
+        };
+      },
+    });
+    channel.addEventListener('error', () => {
+      errors++;
+    });
+    socket.open();
+    await until(() => channel.readyState === 'open');
+    channel.setMuted(false);
+    if (reason === 'backpressure') {
+      socket.bufferedAmount = 256 * 1024 + 1;
+      onAudio?.(new Uint8Array([1, 2]));
+    } else processorError?.(Error('Fixture worklet failed'));
+    assert.equal(channel.readyState, 'closed');
+    assert.equal(errors, 1);
+    assert.equal(stops, 1);
+  }
+});
+
+test('a socket stop keeps the transport open through PCM flush and final transcript drain', async (t) => {
+  const socket = new SocketFixture();
+  let stoppedAudio = 0,
+    now = 0;
+  const snapshots: TranscriptSnapshot[] = [];
+  const client = new RealtimeTranscription({
+    preferredTransport: 'websocket',
+    async acquireMicrophone() {
+      return { stream: streamType(new StreamFixture([new TrackFixture()])), release() {} };
+    },
+    async fetchSession() {
+      return { value: 'fixture', expiresAt: Date.now() + 60000 };
+    },
+    createAudioContext: () => ({ async resume() {}, async close() {} }) as unknown as AudioContext,
+    createSocketTransport(options) {
+      const channel = new TranscriptionSocket({
+        ...options,
+        createSocket: () => socket,
+        async startAudio(_stream, _context, deliver) {
+          return {
+            async flush() {
+              await wait(2);
+              deliver(new Uint8Array([1, 2]));
+            },
+            stop() {
+              stoppedAudio++;
+            },
+          };
+        },
+      });
+      setTimeout(() => socket.open(), 0);
+      return channel;
+    },
+    onState() {},
+    onTranscript: (snapshot) => snapshots.push(snapshot),
+    now: () => now,
+    drainTimeoutMilliseconds: 100,
+  });
+  t.after(() => client.dispose());
+  socket.onSend = (event) => {
+    if (event.type === 'input_audio_buffer.commit') {
+      socket.message({
+        type: 'input_audio_buffer.committed',
+        item_id: 'tail',
+        previous_item_id: null,
+      });
+      socket.message({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'tail',
+        transcript: 'The quiet final words.',
+      });
+    }
+  };
+  await client.start(normalizeTranscriptionConfig({}));
+  now = 200;
+  const stopping = client.stop();
+  assert.equal(socket.readyState, 1);
+  await stopping;
+  assert.equal(snapshots.at(-1)?.committed, 'The quiet final words.');
+  assert.equal(socket.readyState, 3);
+  assert.equal(stoppedAudio, 1);
+  assert.deepEqual(
+    socket.sent.slice(-2).map((event) => event.type),
+    ['input_audio_buffer.append', 'input_audio_buffer.commit'],
+  );
 });

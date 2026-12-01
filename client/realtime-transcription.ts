@@ -7,6 +7,10 @@ import type { TranscriptionConfig, TranscriptionCredential } from '../shared/tra
 import type { MicrophoneLease } from './microphone.ts';
 import { TranscriptLedger } from './transcript-ledger.ts';
 import type { TranscriptSnapshot } from './transcript-ledger.ts';
+import { createTranscriptionSocket } from './transcription-socket.ts';
+import type { TranscriptionChannel, TranscriptionSocketOptions } from './transcription-socket.ts';
+
+export type TranscriptionTransportKind = 'webrtc' | 'websocket';
 
 export type TranscriptionStatus =
   'idle' | 'connecting' | 'listening' | 'muted' | 'stopping' | 'error';
@@ -29,6 +33,10 @@ export interface RealtimeTranscriptionOptions {
   request?: typeof fetch;
   createPeerConnection?: () => RTCPeerConnection;
   createAudioContext?: () => AudioContext | null;
+  preferredTransport?: TranscriptionTransportKind;
+  createSocketTransport?: (
+    options: TranscriptionSocketOptions,
+  ) => TranscriptionChannel | Promise<TranscriptionChannel>;
   now?: () => number;
   connectionTimeoutMilliseconds?: number;
   drainTimeoutMilliseconds?: number;
@@ -37,11 +45,14 @@ export interface RealtimeTranscriptionOptions {
 }
 
 interface TranscriptionTransport {
+  kind: TranscriptionTransportKind;
   epoch: number;
   abort: AbortController;
   lease?: MicrophoneLease;
   peer?: RTCPeerConnection;
-  channel?: RTCDataChannel;
+  channel?: TranscriptionChannel;
+  failure?: Error;
+  canFallback: boolean;
   context: AudioContext | null;
   source?: MediaStreamAudioSourceNode;
   analyser?: AnalyserNode;
@@ -129,15 +140,32 @@ export class RealtimeTranscription {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private connecting: Promise<void> | null = null;
   private lastSnapshot = '';
+  private preferredTransport: TranscriptionTransportKind;
 
   constructor(options: RealtimeTranscriptionOptions) {
     this.options = options;
+    this.preferredTransport = options.preferredTransport || 'webrtc';
+  }
+
+  get transport(): TranscriptionTransportKind {
+    return this.preferredTransport;
   }
 
   async start(config: TranscriptionConfig): Promise<void> {
     if (this.isDisposed) throw abortError();
     if (this.isListeningRequested) return this.connecting || undefined;
-    if (!this.options.createPeerConnection && !globalThis.RTCPeerConnection) {
+    if (
+      this.preferredTransport === 'webrtc' &&
+      !this.options.createPeerConnection &&
+      !globalThis.RTCPeerConnection &&
+      this.canUseSocket()
+    )
+      this.preferredTransport = 'websocket';
+    if (
+      this.preferredTransport === 'webrtc' &&
+      !this.options.createPeerConnection &&
+      !globalThis.RTCPeerConnection
+    ) {
       const error = Error(
         'Live transcription needs a current browser with WebRTC. You can still type your thought.',
       );
@@ -188,6 +216,7 @@ export class RealtimeTranscription {
     this.isMuted = isMuted;
     const session = this.current;
     for (const track of session?.lease?.stream.getAudioTracks() || []) track.enabled = !isMuted;
+    session?.channel?.setMuted?.(isMuted);
     if (!session) {
       if (isMuted) {
         this.cancelReconnect();
@@ -229,7 +258,7 @@ export class RealtimeTranscription {
     for (const track of session.lease?.stream.getAudioTracks() || []) track.enabled = false;
     // These HTTP operations are finished in an active transport; abort also
     // cancels credential/SDP work if the user stops while connecting.
-    session.abort.abort();
+    if (!session.hasStarted) session.abort.abort();
     clearTimeout(session.timeout);
     clearTimeout(session.disconnectedTimeout);
     clearInterval(session.poll);
@@ -291,17 +320,68 @@ export class RealtimeTranscription {
       const AudioContextClass =
         globalThis.AudioContext ||
         (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      return AudioContextClass ? new AudioContextClass() : null;
+      if (!AudioContextClass) return null;
+      try {
+        return new AudioContextClass({ sampleRate: 24000 });
+      } catch {
+        return new AudioContextClass();
+      }
     } catch {
       return null;
     }
   }
 
   private async connect(): Promise<void> {
+    const kind = this.preferredTransport;
+    try {
+      await this.connectTransport(kind);
+    } catch (error) {
+      const failed = this.current;
+      const failure = failed?.failure || error;
+      const canFallback =
+        kind === 'webrtc' &&
+        !!failed?.canFallback &&
+        this.canUseSocket(failed.context) &&
+        this.isListeningRequested &&
+        !this.isDisposed;
+      if (!canFallback || !failed) throw failure;
+      // Preserve the context unlocked by the original user action. Starting a
+      // second context after an ICE timeout can be blocked on mobile devices.
+      const context = failed.context;
+      failed.context = null;
+      this.cleanup(failed);
+      this.preferredTransport = 'websocket';
+      if (this.isMuted) {
+        void context?.close().catch(() => {});
+        this.emit({ status: 'muted', level: 0 });
+        return;
+      }
+      this.emit({ status: 'connecting', error: 'Trying another speech connection…' });
+      await this.connectTransport('websocket', context);
+    }
+  }
+
+  private canUseSocket(context?: AudioContext | null): boolean {
+    if (this.options.createSocketTransport) return true;
+    if (typeof globalThis.WebSocket === 'undefined') return false;
+    if (context !== undefined) return !!context;
+    return !!(
+      this.options.createAudioContext ||
+      globalThis.AudioContext ||
+      (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    );
+  }
+
+  private async connectTransport(
+    kind: TranscriptionTransportKind,
+    context?: AudioContext | null,
+  ): Promise<void> {
     const session: TranscriptionTransport = {
+      kind,
+      canFallback: false,
       epoch: ++this.epoch,
       abort: new AbortController(),
-      context: this.makeAudioContext(),
+      context: context || this.makeAudioContext(),
       isReadySettled: false,
       isRemoteReady: false,
       hasStarted: false,
@@ -344,50 +424,38 @@ export class RealtimeTranscription {
           this.transportFailed(session, Error('The microphone disconnected.'), false);
       });
     }
-    const peer = this.options.createPeerConnection?.() || new RTCPeerConnection();
-    session.peer = peer;
-    for (const track of tracks) peer.addTrack(track, lease.stream);
-    const channel = peer.createDataChannel('oai-events', { ordered: true });
-    session.channel = channel;
     const ready = new Promise<void>((resolve, reject) => {
       session.resolveReady = resolve;
       session.rejectReady = reject;
     });
     // It can fail while credential/SDP HTTP work is still pending.
     void ready.catch(() => {});
-    session.timeout = setTimeout(() => {
-      if (!this.isCurrent(session)) return;
-      this.transportFailed(session, Error('The speech connection timed out. Try again.'), false);
-    }, this.options.connectionTimeoutMilliseconds ?? 15000);
-    channel.addEventListener('open', () => this.checkReady(session));
-    channel.addEventListener('message', (event: MessageEvent<unknown>) => {
-      if (!this.isCurrent(session) || typeof event.data !== 'string') return;
-      try {
-        this.receive(session, JSON.parse(event.data) as unknown);
-      } catch {
-        // Ignore malformed wire messages; never execute their contents.
-      }
-    });
-    channel.addEventListener('close', () => {
-      if (this.isCurrent(session) && !session.isStopping)
-        this.transportFailed(session, Error('The speech connection closed.'));
-    });
-    channel.addEventListener('error', () => {
-      if (this.isCurrent(session) && !session.isStopping)
-        this.transportFailed(session, Error('The speech connection was interrupted.'));
-    });
-    peer.addEventListener('connectionstatechange', () => {
-      if (!this.isCurrent(session) || session.isStopping) return;
-      if (peer.connectionState === 'failed' || peer.connectionState === 'closed')
-        this.transportFailed(session, Error('The speech connection was interrupted.'));
-      else if (peer.connectionState === 'disconnected') {
-        clearTimeout(session.disconnectedTimeout);
-        session.disconnectedTimeout = setTimeout(() => {
-          if (this.isCurrent(session) && peer.connectionState === 'disconnected')
-            this.transportFailed(session, Error('The speech connection was interrupted.'));
-        }, 1500);
-      } else clearTimeout(session.disconnectedTimeout);
-    });
+    session.timeout = setTimeout(
+      () => {
+        if (!this.isCurrent(session)) return;
+        this.transportFailed(session, Error('The speech connection timed out. Try again.'));
+      },
+      this.options.connectionTimeoutMilliseconds ?? (kind === 'webrtc' ? 7000 : 15000),
+    );
+    if (kind === 'webrtc') {
+      const peer = this.options.createPeerConnection?.() || new RTCPeerConnection();
+      session.peer = peer;
+      for (const track of tracks) peer.addTrack(track, lease.stream);
+      session.channel = peer.createDataChannel('oai-events', { ordered: true });
+      this.installChannelEvents(session);
+      peer.addEventListener('connectionstatechange', () => {
+        if (!this.isCurrent(session) || session.isStopping) return;
+        if (peer.connectionState === 'failed' || peer.connectionState === 'closed')
+          this.transportFailed(session, Error('The speech connection was interrupted.'));
+        else if (peer.connectionState === 'disconnected') {
+          clearTimeout(session.disconnectedTimeout);
+          session.disconnectedTimeout = setTimeout(() => {
+            if (this.isCurrent(session) && peer.connectionState === 'disconnected')
+              this.transportFailed(session, Error('The speech connection was interrupted.'));
+          }, 1500);
+        } else clearTimeout(session.disconnectedTimeout);
+      });
+    }
 
     const credential = await abortable(
       this.options.fetchSession({ ...this.config, signal: session.abort.signal }),
@@ -401,32 +469,60 @@ export class RealtimeTranscription {
       expiry <= Date.now()
     )
       throw Error('The temporary speech connection expired. Try again.');
-    const offer = await abortable(peer.createOffer(), session.abort.signal);
-    await abortable(peer.setLocalDescription(offer), session.abort.signal);
-    const sdp = peer.localDescription?.sdp || offer.sdp;
-    if (!sdp) throw Error('The browser could not prepare a microphone connection.');
-    const response = await abortable(
-      (this.options.request || fetch)('https://api.openai.com/v1/realtime/calls', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${credential.value}`, 'Content-Type': 'application/sdp' },
-        body: sdp,
-        signal: session.abort.signal,
-      }),
-      session.abort.signal,
-    );
-    if (!response.ok)
-      throw Error(
-        response.status === 429
-          ? 'The speech service reached its quota or rate limit. Try again shortly.'
-          : response.status === 401
-            ? 'The temporary speech connection was rejected. Try again.'
-            : 'The speech service could not establish a connection. Try again.',
+    if (kind === 'webrtc') {
+      const peer = session.peer;
+      if (!peer) throw Error('The browser could not prepare a microphone connection.');
+      session.canFallback = true;
+      const offer = await abortable(peer.createOffer(), session.abort.signal);
+      await abortable(peer.setLocalDescription(offer), session.abort.signal);
+      const sdp = peer.localDescription?.sdp || offer.sdp;
+      if (!sdp) throw Error('The browser could not prepare a microphone connection.');
+      const response = await abortable(
+        (this.options.request || fetch)('https://api.openai.com/v1/realtime/calls', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${credential.value}`,
+            'Content-Type': 'application/sdp',
+          },
+          body: sdp,
+          signal: session.abort.signal,
+        }),
+        session.abort.signal,
       );
-    const answer = await abortable(response.text(), session.abort.signal);
-    await abortable(
-      peer.setRemoteDescription({ type: 'answer', sdp: answer }),
-      session.abort.signal,
-    );
+      if (!response.ok) {
+        if (response.status < 500) session.canFallback = false;
+        throw Error(
+          response.status === 429
+            ? 'The speech service reached its quota or rate limit. Try again shortly.'
+            : response.status === 401
+              ? 'The temporary speech connection was rejected. Try again.'
+              : 'The speech service could not establish a connection. Try again.',
+        );
+      }
+      const answer = await abortable(response.text(), session.abort.signal);
+      await abortable(
+        peer.setRemoteDescription({ type: 'answer', sdp: answer }),
+        session.abort.signal,
+      );
+    } else {
+      const pendingChannel = Promise.resolve(
+        (this.options.createSocketTransport || createTranscriptionSocket)({
+          credential,
+          config: this.config,
+          stream: lease.stream,
+          context: session.context,
+          signal: session.abort.signal,
+        }),
+      );
+      void pendingChannel.then(
+        (channel) => {
+          if (!this.isCurrent(session)) channel.close();
+        },
+        () => {},
+      );
+      session.channel = await abortable(pendingChannel, session.abort.signal);
+      this.installChannelEvents(session);
+    }
     session.isRemoteReady = true;
     this.checkReady(session);
     await abortable(ready, session.abort.signal);
@@ -436,6 +532,7 @@ export class RealtimeTranscription {
     session.audioBufferStartedAt = this.now();
     session.isAudioBufferOpen = !this.isMuted;
     for (const track of tracks) track.enabled = !this.isMuted;
+    session.channel?.setMuted?.(this.isMuted);
     try {
       if (session.context) {
         session.source = session.context.createMediaStreamSource(lease.stream);
@@ -452,6 +549,29 @@ export class RealtimeTranscription {
     }
     session.poll = setInterval(() => this.poll(session), this.options.pollingMilliseconds ?? 100);
     this.emit({ status: this.isMuted ? 'muted' : 'listening' });
+  }
+
+  private installChannelEvents(session: TranscriptionTransport): void {
+    const channel = session.channel;
+    if (!channel) return;
+    channel.addEventListener('open', () => this.checkReady(session));
+    channel.addEventListener('message', (event) => {
+      const data = (event as MessageEvent<unknown>).data;
+      if (!this.isCurrent(session) || typeof data !== 'string') return;
+      try {
+        this.receive(session, JSON.parse(data) as unknown);
+      } catch {
+        /* Ignore malformed messages; never execute protocol contents. */
+      }
+    });
+    channel.addEventListener('close', () => {
+      if (this.isCurrent(session) && !session.isStopping)
+        this.transportFailed(session, Error('The speech connection closed.'));
+    });
+    channel.addEventListener('error', () => {
+      if (this.isCurrent(session) && !session.isStopping)
+        this.transportFailed(session, Error('The speech connection was interrupted.'));
+    });
   }
 
   private checkReady(session: TranscriptionTransport): void {
@@ -617,12 +737,22 @@ export class RealtimeTranscription {
 
   private transportFailed(session: TranscriptionTransport, error: Error, canRetry = true): void {
     if (!this.isCurrent(session)) return;
+    if (!session.hasStarted) {
+      session.failure = error;
+      if (!canRetry) session.canFallback = false;
+      session.isReadySettled = true;
+      session.rejectReady?.(error);
+      session.abort.abort();
+      return;
+    }
     const canReconnect =
       canRetry &&
       session.hasStarted &&
       this.isListeningRequested &&
       !this.isMuted &&
       this.reconnectAttempts < 2;
+    if (canReconnect && session.kind === 'webrtc' && this.canUseSocket(session.context))
+      this.preferredTransport = 'websocket';
     this.cleanup(session, error);
     this.ledger.discardProvisional();
     this.publishTranscript();
