@@ -1957,7 +1957,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
     const url = URL.createObjectURL(data);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = 'wordsmith.svg';
+    anchor.download = 'davinci.svg';
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
@@ -2172,7 +2172,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
         } catch {
           ui.update({
             visualMemoryMessage:
-              'Device storage could not be cleared. Close other Wordsmith tabs and try again.',
+              'Device storage could not be cleared. Close other DaVinci tabs and try again.',
           });
         } finally {
           observedMemoryClearEpoch = componentMemory.clearEpoch;

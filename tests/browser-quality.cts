@@ -13,7 +13,7 @@ const { chromium } = require('playwright');
   boat.primitives.find((p) => p.id === 'seam').motion = 'draw';
   boat.primitives.find((p) => p.id === 'waterline').motion = 'flow';
   scene.drawings[2].primitives.find((p) => p.id === 'ground').motion = 'grow';
-  const artifacts = '/workspace/artifacts/wordsmith-quality';
+  const artifacts = '/workspace/artifacts/davinci-quality';
   fs.mkdirSync(artifacts, { recursive: true });
   const browser = await chromium.launch({
     executablePath: '/usr/bin/chromium',

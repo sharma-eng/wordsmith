@@ -11,7 +11,7 @@ test('recording codec negotiation keeps audio, file extension and unsupported br
   assert.equal(recordingMime(true, { isTypeSupported: () => false }), '');
   assert.equal(
     recordingFilename({ created: 0, mime: 'video/mp4' }),
-    'wordsmith-1970-01-01-00-00-00.mp4',
+    'davinci-1970-01-01-00-00-00.mp4',
   );
   assert.ok(recordingFilename({ created: 0, mime: 'video/webm' }, '-8x').endsWith('-8x.webm'));
   assert.equal(recordingClock(61000), '01:01');

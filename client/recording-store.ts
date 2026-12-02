@@ -40,7 +40,7 @@ export class RecordingStore {
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
         request.onblocked = () =>
-          reject(Error('Close another Wordsmith tab to open recording storage.'));
+          reject(Error('Close another DaVinci tab to open recording storage.'));
       }).catch(() => {
         this.isPersistent = false;
         return null;

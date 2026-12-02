@@ -335,7 +335,7 @@ export function SessionPanel({ state, actions }: ControlProps) {
         <textarea
           id="speech-glossary"
           rows={2}
-          placeholder="Wordsmith, PixiJS, Kubernetes"
+          placeholder="DaVinci, PixiJS, Kubernetes"
           value={state.speechGlossary}
           onChange={(event) => actions?.setSpeechGlossary(event.currentTarget.value)}
           aria-describedby="speech-settings-note"

@@ -8,7 +8,7 @@ const { chromium } = require('playwright');
   const project = path.join(__dirname, '..');
   const worker = await import(pathToFileURL(path.join(project, 'dist/server/index.js')).href);
   const scene = JSON.parse(fs.readFileSync(path.join(__dirname, 'theme-scene.json')));
-  const artifacts = '/workspace/artifacts/wordsmith-presence';
+  const artifacts = '/workspace/artifacts/davinci-presence';
   fs.mkdirSync(artifacts, { recursive: true });
   const browser = await chromium.launch({
     executablePath: process.env.CANVAS_CHROMIUM || '/usr/bin/chromium',

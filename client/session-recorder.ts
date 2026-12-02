@@ -29,7 +29,7 @@ export function recordingFilename(
   suffix = '',
 ) {
   return (
-    'wordsmith-' +
+    'davinci-' +
     new Date(recordingDetails.created).toISOString().slice(0, 19).replace(/[:T]/g, '-') +
     suffix +
     (recordingDetails.mime.startsWith('video/mp4') ? '.mp4' : '.webm')
@@ -332,7 +332,7 @@ export class SessionRecorder {
     canvasContext.drawImage(this.drawingCanvas, 0, 0);
     canvasContext.fillStyle = isDarkTheme ? '#e1e8e5' : '#302f2a';
     canvasContext.font = '42px "Instrument Serif", Georgia, serif';
-    canvasContext.fillText('wordsmith.', 52, 69);
+    canvasContext.fillText('DaVinci.', 52, 69);
     canvasContext.font = '21px "DM Sans", sans-serif';
     canvasContext.fillText(
       (this.getTitle() || 'A thought, in progress.').slice(0, 100),

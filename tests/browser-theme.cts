@@ -9,7 +9,7 @@ const sharp = require('sharp');
   const root = path.join(__dirname, '..'),
     scene = JSON.parse(fs.readFileSync(path.join(__dirname, 'theme-scene.json')));
   const worker = await import(pathToFileURL(path.join(root, 'dist/server/index.js')).href);
-  const out = process.env.CANVAS_THEME_ARTIFACTS || '/workspace/artifacts/spoken-canvas-theme';
+  const out = process.env.CANVAS_THEME_ARTIFACTS || '/workspace/artifacts/davinci-theme';
   fs.mkdirSync(out, { recursive: true });
   const browser = await chromium.launch({
     executablePath: process.env.CANVAS_CHROMIUM || '/usr/bin/chromium',

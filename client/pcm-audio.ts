@@ -15,7 +15,7 @@ export async function startPcmAudio(
   if (context.state === 'closed')
     throw new DOMException('Speech capture was cancelled.', 'AbortError');
   const source = context.createMediaStreamSource(stream);
-  const processor = new AudioWorkletNode(context, 'wordsmith-transcription-audio', {
+  const processor = new AudioWorkletNode(context, 'davinci-transcription-audio', {
     numberOfInputs: 1,
     numberOfOutputs: 1,
     outputChannelCount: [1],

@@ -1,4 +1,4 @@
-# Wordsmith
+# DaVinci
 
 Drawing updates now ease into place, retain unchanged marks, and gently crossfade revised artwork. Active painter cursors glow and pulse; refinement cursors use a quieter treatment. A finished drawing receives a brief attention outline after its main update or accepted final refinement. These effects preserve factual text, camera position, exports and reviewer images, and honor reduced motion. `npm run test:presence` checks the active/completed states in Chromium without recording a session.
 
@@ -12,7 +12,9 @@ Live freeform drawing now uses protocol 7. It adds reviewed visual memory, purpo
 
 Transcription API references: [dedicated transcription](https://developers.openai.com/api/docs/guides/realtime-transcription), [WebRTC transport](https://developers.openai.com/api/docs/guides/realtime-webrtc), and [expiring credentials](https://developers.openai.com/api/reference/resources/realtime/subresources/client_secrets/methods/create).
 
-Wordsmith's application, server and build code use strict TypeScript. Start with `client/ui/App.tsx` for the React interface and `client/canvas-controller.ts` for the drawing and speech workflow. React owns controls; PixiJS owns canvas frames and retained drawing objects. The existing engines are reused, with shared scene and painter contracts in `shared/scene.ts` and `shared/painters.ts`. A small view store connects them through `useSyncExternalStore`. There is no UI kit, router or extra state library. TypeScript and Node definitions are development dependencies; the browser and Worker receive compiled JavaScript.
+DaVinci's application, server and build code use strict TypeScript. Start with `client/ui/App.tsx` for the React interface and `client/canvas-controller.ts` for the drawing and speech workflow. React owns controls; PixiJS owns canvas frames and retained drawing objects. The existing engines are reused, with shared scene and painter contracts in `shared/scene.ts` and `shared/painters.ts`. A small view store connects them through `useSyncExternalStore`. There is no UI kit, router or extra state library. TypeScript and Node definitions are development dependencies; the browser and Worker receive compiled JavaScript.
+
+Browser storage and diagnostic event names keep their original identifiers so updates retain existing recordings, component memory, preferences and instrumentation.
 
 Prepared sample data lives in `client/prepared-examples.ts`. The Worker API remains in `worker/index.ts`; prompt text is in `worker/*-prompts.ts`, and `worker/generation-settings.ts` selects instructions, limits and schemas. The existing esbuild pipeline bundles the production UI and Worker. Run `npm run typecheck`, `npm run format`, or `npm run format:check`. Naming and readability conventions are in `AGENTS.md`. `npm run test:react` checks React controls, stable canvas identity, caret retention, accessible dialogs and clean controller/renderer remounts, using fixture provider responses. It does not test microphone recording.
 

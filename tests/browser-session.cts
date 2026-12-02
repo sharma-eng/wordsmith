@@ -8,7 +8,7 @@ const { chromium } = require('playwright');
   const root = path.join(__dirname, '..'),
     scene = JSON.parse(fs.readFileSync(path.join(__dirname, 'theme-scene.json')));
   const worker = await import(pathToFileURL(path.join(root, 'dist/server/index.js')).href);
-  const out = '/workspace/artifacts/spoken-canvas-session';
+  const out = '/workspace/artifacts/davinci-session';
   fs.mkdirSync(out, { recursive: true });
   const browser = await chromium.launch({
     executablePath: process.env.CANVAS_CHROMIUM || '/usr/bin/chromium',

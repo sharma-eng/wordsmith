@@ -30,8 +30,8 @@ export function Header({ state, actions }: ControlProps) {
   const themeLabel = state.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
   return (
     <header className="site-header">
-      <a className="brand" href="./" aria-label="Wordsmith home">
-        wordsmith<span className="brand-dot">.</span>
+      <a className="brand" href="./" aria-label="DaVinci home">
+        DaVinci<span className="brand-dot">.</span>
         <span className="brand-note">a living canvas</span>
       </a>
       <div className="session-title">

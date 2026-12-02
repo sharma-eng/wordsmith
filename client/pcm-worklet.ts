@@ -67,5 +67,5 @@ class TranscriptionAudioProcessor extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor('wordsmith-transcription-audio', TranscriptionAudioProcessor);
+registerProcessor('davinci-transcription-audio', TranscriptionAudioProcessor);
 export {};
