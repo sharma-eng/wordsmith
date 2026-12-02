@@ -1,4 +1,4 @@
-import type { RecordingView, SessionView, TrafficView } from './types.ts';
+import type { RecordingView, SessionView, TrafficView, OnboardingPhase } from './types.ts';
 
 export function createInitialSessionView(): SessionView {
   return {
@@ -68,6 +68,8 @@ function createInitialViewState() {
     zoomLabel: '100%',
     selectedLayout: 'auto',
     isReady: false,
+    onboardingPhase: 'off' as OnboardingPhase,
+    isTranscriptCompact: false,
     hasScene: false,
     sceneType: 'flow',
     isRichScene: false,

@@ -10,6 +10,10 @@
       ? 'dark'
       : 'light';
   document.documentElement.dataset.theme = mode;
+  try {
+    if (localStorage.getItem('davinci:onboarding-complete') !== 'yes')
+      document.documentElement.dataset.onboarding = 'pending';
+  } catch {}
   document
     .querySelector('meta[name="theme-color"]')
     ?.setAttribute('content', mode === 'dark' ? '#151b1e' : '#f7f5f0');

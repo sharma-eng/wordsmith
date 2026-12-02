@@ -965,6 +965,13 @@ export function createCanvasController(ui: UiStore): CanvasController {
     while (submittedMemoryEpochs.size > 16)
       submittedMemoryEpochs.delete(submittedMemoryEpochs.keys().next().value!);
     liveDrawingEngine.submit(transcript);
+    if (
+      !currentScene.nodes.length &&
+      !liveDrawingEngine.active &&
+      ['listening', 'words'].includes(ui.getSnapshot().onboardingPhase) &&
+      !onlyVocalFillers(transcript)
+    )
+      liveDrawingEngine.arm(0);
   }
   function resetCanvas() {
     hasModelError = false;
@@ -1286,6 +1293,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
     }
   }
   listen(document, 'keydown', (event) => {
+    if (ui.getSnapshot().onboardingPhase !== 'off') return;
     if (event.key === 'Escape') {
       ui.update({
         isPresentationMode: false,
@@ -1314,7 +1322,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
     }
     if (event.key.toLowerCase() === 't') {
       event.preventDefault();
-      setTranscriptOpen(!ui.getSnapshot().isTranscriptOpen);
+      toggleTranscript();
     }
   });
   listen(getElement('visual'), 'pointerdown', (event) => {
@@ -1481,7 +1489,11 @@ export function createCanvasController(ui: UiStore): CanvasController {
         onTranscript({ committed, interim, stable }) {
           if (isDisposed || epoch !== speechEpoch) return;
           ui.update({ transcript: append([committed, interim].filter(Boolean).join(' ')) });
-          handleTranscriptChange(append(stable));
+          handleTranscriptChange(
+            ['listening', 'words'].includes(ui.getSnapshot().onboardingPhase)
+              ? append([committed, interim].filter(Boolean).join(' '))
+              : append(stable),
+          );
         },
         onState(state) {
           if (isDisposed || epoch !== speechEpoch) return;
@@ -1787,9 +1799,9 @@ export function createCanvasController(ui: UiStore): CanvasController {
     const isDesktopViewport = window.innerWidth >= 1000;
     if (isDesktopViewport !== wasDesktopViewport) {
       wasDesktopViewport = isDesktopViewport;
-      setTranscriptOpen(isDesktopViewport, {
-        focus: false,
-      });
+      const state = ui.getSnapshot();
+      if (state.onboardingPhase === 'off' && !state.isTranscriptCompact)
+        setTranscriptOpen(isDesktopViewport, { focus: false });
     }
     const isCompactViewport = window.innerWidth < 600;
     if (isCompactViewport === wasCompactViewport) {
@@ -1809,6 +1821,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
   const openRecording = () => {
     ui.update({
       isViewMenuOpen: false,
+      isTranscriptCompact: false,
     });
     setTranscriptOpen(true, {
       focus: false,
@@ -1886,12 +1899,30 @@ export function createCanvasController(ui: UiStore): CanvasController {
     lastInterpretedTranscript = '';
     handleTranscriptChange();
   };
-  const toggleTranscript = () => setTranscriptOpen(!ui.getSnapshot().isTranscriptOpen);
+  const toggleTranscript = () => {
+    if (ui.getSnapshot().isTranscriptCompact && ui.getSnapshot().isTranscriptOpen) {
+      ui.update({ isTranscriptCompact: false });
+      saveLocalSetting('davinci:compact-transcript', 'off');
+      setTranscriptOpen(true, { focus: false });
+      return;
+    }
+    setTranscriptOpen(!ui.getSnapshot().isTranscriptOpen);
+  };
   const closeTranscript = () => {
     setTranscriptOpen(false);
     getElement('toggle-transcript').focus();
   };
-  const openTranscript = () => setTranscriptOpen(true);
+  const openTranscript = () => {
+    ui.update({ isTranscriptCompact: false });
+    saveLocalSetting('davinci:compact-transcript', 'off');
+    setTranscriptOpen(true);
+  };
+  const minimizeTranscript = () => {
+    saveLocalSetting('davinci:compact-transcript', 'on');
+    ui.update({ isTranscriptCompact: true });
+    setTranscriptOpen(true, { focus: false });
+    getElement('toggle-transcript').focus();
+  };
   const toggleExamples = () => setExamplesOpen(!ui.getSnapshot().isExamplesOpen);
   const closeExamples = () => setExamplesOpen(false);
   const togglePresentation = () => {
@@ -2095,6 +2126,15 @@ export function createCanvasController(ui: UiStore): CanvasController {
   }
   return {
     actions: {
+      acquireMicrophone: () => microphoneBroker.acquire(),
+      startFirstThought() {
+        if (canUseSpeech() && !isListening) resumeListening();
+      },
+      finishIntroduction() {
+        saveLocalSetting('davinci:onboarding-complete', 'yes');
+        ui.update({ onboardingPhase: 'off' });
+        minimizeTranscript();
+      },
       showExample(index: number) {
         const example = preparedExamples[index];
         if (example) showPreparedExample(example);
@@ -2111,6 +2151,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
       toggleTranscript,
       closeTranscript,
       openTranscript,
+      minimizeTranscript,
       toggleExamples,
       closeExamples,
       togglePresentation,

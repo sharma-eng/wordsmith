@@ -31,7 +31,9 @@ export function Header({ state, actions }: ControlProps) {
   return (
     <header className="site-header">
       <a className="brand" href="./" aria-label="DaVinci home">
-        DaVinci<span className="brand-dot">.</span>
+        <span className="brand-wordmark">
+          DaVinci<span className="brand-dot">.</span>
+        </span>
         <span className="brand-note">a living canvas</span>
       </a>
       <div className="session-title">
@@ -51,7 +53,13 @@ export function Header({ state, actions }: ControlProps) {
         <button
           id="toggle-transcript"
           className="icon-control"
-          aria-label={state.isTranscriptOpen ? 'Close transcript' : 'Open transcript'}
+          aria-label={
+            state.isTranscriptOpen && state.isTranscriptCompact
+              ? 'Expand transcript'
+              : state.isTranscriptOpen
+                ? 'Close transcript'
+                : 'Open transcript'
+          }
           aria-expanded={state.isTranscriptOpen}
           aria-controls="transcript-panel"
           title="Transcript · T"

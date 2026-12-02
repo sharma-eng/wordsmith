@@ -135,6 +135,7 @@ const { chromium } = require('playwright');
         body: Buffer.from(await response.arrayBuffer()),
       });
     });
+    await page.addInitScript(() => localStorage.setItem('davinci:onboarding-complete', 'yes'));
     await page.goto('https://canvas.test/');
     await page.waitForFunction(() => document.body.dataset.model === 'connected');
     await page.locator('#mic').click();

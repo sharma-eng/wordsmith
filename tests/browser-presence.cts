@@ -128,6 +128,8 @@ const { chromium } = require('playwright');
     const completion = (scopeId) => `[data-completed-drawing="${scopeId}"]`;
     const main = '[data-drawing-cursor="main"]';
 
+    await page.addInitScript(() => localStorage.setItem('davinci:onboarding-complete', 'yes'));
+
     await page.goto('https://canvas.test/');
     await page.waitForFunction(
       () =>

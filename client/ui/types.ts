@@ -1,4 +1,5 @@
 export type PainterId = 'main' | 'refine-1' | 'refine-2';
+export type OnboardingPhase = 'off' | 'permission' | 'intro' | 'listening' | 'words' | 'moving';
 
 export interface PainterView {
   id: PainterId;
@@ -82,6 +83,9 @@ export interface TrafficView {
 }
 
 export interface CanvasActions {
+  acquireMicrophone(): Promise<import('../microphone.ts').MicrophoneLease>;
+  startFirstThought(): void;
+  finishIntroduction(): void;
   toggleTheme(): void;
   useSystemTheme(): void;
   updateTranscript(transcript: string): void;
@@ -90,6 +94,7 @@ export interface CanvasActions {
   toggleTranscript(): void;
   closeTranscript(): void;
   openTranscript(): void;
+  minimizeTranscript(): void;
   toggleExamples(): void;
   closeExamples(): void;
   showExample(index: number): void;

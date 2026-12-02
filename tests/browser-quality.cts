@@ -241,6 +241,7 @@ const { chromium } = require('playwright');
         body: Buffer.from(await response.arrayBuffer()),
       });
     });
+    await page.addInitScript(() => localStorage.setItem('davinci:onboarding-complete', 'yes'));
     await page.goto('https://canvas.test/');
     await page.waitForFunction(
       () =>
@@ -397,6 +398,7 @@ const { chromium } = require('playwright');
     await page.locator('#transcript').fill('Draw the same boat again.');
     await reviewStarted;
     const otherTab = await context.newPage();
+    await otherTab.addInitScript(() => localStorage.setItem('davinci:onboarding-complete', 'yes'));
     await otherTab.goto('https://canvas.test/');
     await otherTab.waitForFunction(
       () => Number(document.getElementById('component-memory-count').textContent.split(' ')[0]) > 0,

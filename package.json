@@ -21,7 +21,8 @@
     "typecheck": "tsc --noEmit",
     "test:react": "node tests/browser-react.cts",
     "test:quality": "node tests/browser-quality.cts",
-    "test:presence": "node tests/browser-presence.cts"
+    "test:presence": "node tests/browser-presence.cts",
+    "test:onboarding": "node tests/browser-onboarding.cts"
   },
   "dependencies": {
     "pixi.js": "8.23.0",

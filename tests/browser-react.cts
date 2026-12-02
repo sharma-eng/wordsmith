@@ -141,6 +141,7 @@ const sharp = require('sharp');
         body: Buffer.from(await response.arrayBuffer()),
       });
     });
+    await page.addInitScript(() => localStorage.setItem('davinci:onboarding-complete', 'yes'));
     await page.goto('https://canvas.test/');
     await page.waitForFunction(
       () =>

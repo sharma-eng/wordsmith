@@ -14,6 +14,19 @@ function TranscriptPanel({
   session: SessionView;
   actions?: CanvasActions;
 }) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const followsSpeech = useRef(true);
+  const isScrollingToSpeech = useRef(false);
+  useEffect(() => {
+    const element = input.current;
+    if (!element || !followsSpeech.current || document.activeElement === element) return;
+    isScrollingToSpeech.current = true;
+    element.scrollTop = element.scrollHeight;
+    const frame = requestAnimationFrame(() => {
+      isScrollingToSpeech.current = false;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [transcript]);
   return (
     <section className="session-transcript" aria-label="Your words">
       <div className="session-section-heading">
@@ -24,6 +37,13 @@ function TranscriptPanel({
       </div>
       <textarea
         id="transcript"
+        ref={input}
+        onScroll={() => {
+          const element = input.current;
+          if (!element || isScrollingToSpeech.current) return;
+          followsSpeech.current =
+            element.scrollHeight - element.scrollTop - element.clientHeight < 32;
+        }}
         aria-label="Live transcript"
         placeholder={
           'Speak freely. Your words appear here.\n\nYou can also type or correct a thought.'
@@ -250,19 +270,39 @@ export function SessionPanel({ state, actions }: ControlProps) {
     <aside
       id="transcript-panel"
       className="transcript-drawer session-panel"
+      data-compact={state.isTranscriptCompact}
       aria-label="Live transcript and painter activity"
       hidden={!state.isTranscriptOpen}
     >
+      <div className="compact-session-heading">
+        <span>Your words</span>
+        <button
+          className="icon-control"
+          aria-label="Expand transcript and painters"
+          onClick={() => actions?.openTranscript()}
+        >
+          <Icon name="more" />
+        </button>
+      </div>
       <div className="panel-heading">
         <span className="micro-label">THE LIVE SESSION</span>
-        <button
-          id="close-transcript"
-          className="icon-control"
-          aria-label="Close transcript"
-          onClick={() => actions?.closeTranscript()}
-        >
-          <Icon name="close" />
-        </button>
+        <div className="session-panel-actions">
+          <button
+            className="text-control"
+            aria-label="Minimize transcript"
+            onClick={() => actions?.minimizeTranscript()}
+          >
+            Keep small
+          </button>
+          <button
+            id="close-transcript"
+            className="icon-control"
+            aria-label="Close transcript"
+            onClick={() => actions?.closeTranscript()}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
       </div>
       <div className="session-panel-title">
         <h2>Words into view.</h2>
@@ -271,6 +311,9 @@ export function SessionPanel({ state, actions }: ControlProps) {
         </span>
       </div>
       <TranscriptPanel transcript={state.transcript} session={state.session} actions={actions} />
+      <span className="compact-painter-summary">
+        DaVinci · {state.session.painters[0].label} · {state.session.activity}
+      </span>
       <section className="session-painters" aria-label="DaVinci and minion activity">
         <PainterActivity session={state.session} />
         <div

@@ -6,6 +6,7 @@ import { Header, ExamplesPanel, MicrophoneControls, type ControlProps } from './
 import { SessionPanel } from './SessionPanel.tsx';
 import { ModelConnectionDialog, TrafficDialog } from './Dialogs.tsx';
 import { Icon } from './components.tsx';
+import { Introduction } from './Introduction.tsx';
 
 // React mounts these two empty SVGs once. Their retained contents and animation
 // frames belong entirely to Pixi, the SVG fallback and the camera controller.
@@ -109,9 +110,11 @@ function applyPageState(state: UiState) {
   document.body.dataset.scene = state.sceneType;
   document.body.dataset.rich = String(state.isRichScene);
   document.body.dataset.thinking = String(state.isThinking);
+  document.documentElement.dataset.onboarding = state.onboardingPhase;
   document.body.classList.toggle('has-scene', state.hasScene);
   document.body.classList.toggle('is-listening', state.isListening);
   document.body.classList.toggle('transcript-open', state.isTranscriptOpen);
+  document.body.classList.toggle('transcript-compact', state.isTranscriptCompact);
   document.body.classList.toggle('connection-open', state.isModelDialogOpen);
   document.body.classList.toggle('present', state.isPresentationMode);
 }
@@ -133,31 +136,34 @@ export function App() {
 
   return (
     <>
-      <Header state={state} actions={actions} />
-      <div id="app-starting" role="status" hidden={state.isReady}>
-        Opening your canvas…
+      <div className="canvas-workspace" inert={state.onboardingPhase !== 'off'}>
+        <Header state={state} actions={actions} />
+        <div id="app-starting" role="status" hidden={state.isReady}>
+          Opening your canvas…
+        </div>
+        <DrawingCanvas state={state} actions={actions} />
+        <ExamplesPanel state={state} actions={actions} />
+        <SessionPanel state={state} actions={actions} />
+        <MicrophoneControls state={state} actions={actions} />
+        <footer className="canvas-footer">
+          <span className="folio">
+            W <span>01</span>
+          </span>
+          <span id="count">{state.visualCount}</span>
+          <span id="latency" className="sr-only">
+            {state.latency}
+          </span>
+          <span className="session-note">A thought, in progress.</span>
+        </footer>
+        <button
+          id="exit-presentation"
+          className="exit-presentation"
+          onClick={() => actions?.togglePresentation()}
+        >
+          Exit focus <Icon name="arrow" className="arrow-icon back-icon" />
+        </button>
       </div>
-      <DrawingCanvas state={state} actions={actions} />
-      <ExamplesPanel state={state} actions={actions} />
-      <SessionPanel state={state} actions={actions} />
-      <MicrophoneControls state={state} actions={actions} />
-      <footer className="canvas-footer">
-        <span className="folio">
-          W <span>01</span>
-        </span>
-        <span id="count">{state.visualCount}</span>
-        <span id="latency" className="sr-only">
-          {state.latency}
-        </span>
-        <span className="session-note">A thought, in progress.</span>
-      </footer>
-      <button
-        id="exit-presentation"
-        className="exit-presentation"
-        onClick={() => actions?.togglePresentation()}
-      >
-        Exit focus <Icon name="arrow" className="arrow-icon back-icon" />
-      </button>
+      <Introduction state={state} actions={actions} ui={ui} />
       <ModelConnectionDialog state={state} actions={actions} />
       <TrafficDialog state={state} actions={actions} />
     </>

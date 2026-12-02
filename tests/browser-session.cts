@@ -116,6 +116,7 @@ const { chromium } = require('playwright');
       remove_ids: [],
       focus_ids: drawings.map((d) => d.id),
     });
+    await page.addInitScript(() => localStorage.setItem('davinci:onboarding-complete', 'yes'));
     await page.goto('https://canvas.test/');
     await page.waitForFunction(
       () =>
