@@ -1,5 +1,6 @@
 import type { Drawing, Primitive, Scene, Point } from '../shared/scene.ts';
 import type { PainterId, PainterActivity } from '../shared/painters.ts';
+import { painterNames } from '../shared/painters.ts';
 import type { CanvasCamera } from './camera.ts';
 interface CursorActivity extends PainterActivity {
   point?: Point;
@@ -341,7 +342,7 @@ export class CursorOverlay {
     const phase = (
       { capturing: 'capture', repairing: 'drawing', reviewing: 'review' } as Record<string, string>
     )[entry.state];
-    let label = id === 'main' ? 'Main' : `Refine ${id.endsWith('1') ? '1' : '2'}`;
+    let label = painterNames[id];
     if (id === 'main' && entry.state === 'composing') label += ' · composing';
     else if (phase) label += ' · ' + phase;
     record.group.setAttribute('data-cursor-scope', entry.scopeId || '');

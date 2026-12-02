@@ -484,7 +484,7 @@ test('real app streams its first primitive, refines an older region during newer
   const oldForest = background.find((call) => call.body.scope_id === 'forest');
   actions.toggleRefinements();
   assert.equal(oldForest.signal.aborted, true);
-  assert.equal(ui.getSnapshot().refinementButtonLabel, 'Resume');
+  assert.equal(ui.getSnapshot().refinementButtonLabel, 'Resume minions');
   actions.undoVisual();
   assert.equal(get('visual').querySelector('[data-node="forest"]'), null);
   oldForest.finish(

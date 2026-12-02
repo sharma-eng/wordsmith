@@ -1,6 +1,11 @@
 import type { Drawing, JsonValue, RefinementPatch } from './scene.ts';
 
 export type PainterId = 'main' | 'refine-1' | 'refine-2';
+export const painterNames: Record<PainterId, string> = {
+  main: 'DaVinci',
+  'refine-1': 'DaVinci minion 1',
+  'refine-2': 'DaVinci minion 2',
+};
 export type Timer = ReturnType<typeof globalThis.setTimeout>;
 
 export interface PainterActivity {

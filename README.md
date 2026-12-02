@@ -1,5 +1,7 @@
 # DaVinci
 
+DaVinci is the main painter, sketching new ideas as you speak. Its two DaVinci minions refine earlier drawings in the background. Their names appear on the canvas cursors and in the activity panel.
+
 Drawing updates now ease into place, retain unchanged marks, and gently crossfade revised artwork. Active painter cursors glow and pulse; refinement cursors use a quieter treatment. A finished drawing receives a brief attention outline after its main update or accepted final refinement. These effects preserve factual text, camera position, exports and reviewer images, and honor reduced motion. `npm run test:presence` checks the active/completed states in Chromium without recording a session.
 
 Live freeform drawing now uses protocol 7. It adds reviewed visual memory, purposeful native animation, and AI microphone transcription without new runtime dependencies. Earlier protocols keep their response schemas for open tabs.

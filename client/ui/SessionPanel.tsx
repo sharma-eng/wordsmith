@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { recordingClock } from '../session-recorder.ts';
+import { painterNames } from '../../shared/painters.ts';
 import type { ControlProps } from './CanvasControls.tsx';
 import type { CanvasActions, RecordingView, SessionView } from './types.ts';
 import { Icon } from './components.tsx';
@@ -46,7 +47,7 @@ function TranscriptPanel({
         hidden={!session.lastSentTranscript}
       >
         <summary>
-          Last sent to main painter <span id="last-sent-count">{session.sentCount || ''}</span>
+          Last sent to DaVinci <span id="last-sent-count">{session.sentCount || ''}</span>
         </summary>
         <p id="last-sent-transcript">{session.lastSentTranscript}</p>
       </details>
@@ -55,15 +56,10 @@ function TranscriptPanel({
 }
 
 function PainterActivity({ session }: { session: SessionView }) {
-  const names = {
-    main: 'Main painter',
-    'refine-1': 'Background painter 1',
-    'refine-2': 'Background painter 2',
-  };
   return (
     <>
       <div className="session-section-heading">
-        <span>Painters</span>
+        <span>DaVinci &amp; minions</span>
         <span id="painters-active" role="status">
           {session.activity}
         </span>
@@ -81,7 +77,7 @@ function PainterActivity({ session }: { session: SessionView }) {
           </span>
           <div className="painter-copy">
             <div className="painter-line">
-              <span className="painter-name">{names[painter.id]}</span>
+              <span className="painter-name">{painterNames[painter.id]}</span>
               <span id={`painter-${painter.id}-time`} className="painter-time" aria-hidden="true">
                 {painter.elapsedSeconds ? `${painter.elapsedSeconds}s` : ''}
               </span>
@@ -275,7 +271,7 @@ export function SessionPanel({ state, actions }: ControlProps) {
         </span>
       </div>
       <TranscriptPanel transcript={state.transcript} session={state.session} actions={actions} />
-      <section className="session-painters" aria-label="Live painter activity">
+      <section className="session-painters" aria-label="DaVinci and minion activity">
         <PainterActivity session={state.session} />
         <div
           id="refinement-controls"
@@ -293,7 +289,7 @@ export function SessionPanel({ state, actions }: ControlProps) {
             {state.refinementButtonLabel}
           </button>
           <button id="cancel-refinement" onClick={() => actions?.cancelRefinements()}>
-            Cancel refinements
+            Cancel minions
           </button>
           <details id="visual-review-details" hidden={!state.showReview}>
             <summary id="visual-review-summary">{state.reviewSummary}</summary>

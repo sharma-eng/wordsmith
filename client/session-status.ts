@@ -187,13 +187,13 @@ export class SessionStatus {
     if (!snapshot) return;
     for (const [id, row] of this.rows) {
       if (id === 'main' || painterBusy.has(row.stage) || row.stage === 'error') continue;
-      if (snapshot.paused) this.update(id, 'paused', 'Background painters paused');
-      else if (snapshot.cancelled) this.update(id, 'cancelled', 'Background painters stopped');
+      if (snapshot.paused) this.update(id, 'paused', 'DaVinci minions paused');
+      else if (snapshot.cancelled) this.update(id, 'cancelled', 'DaVinci minions stopped');
       else if (pending && !snapshot.scopes.some((r) => r.workerId === id))
         this.update(
           id,
           'queued',
-          snapshot.mainBusy ? 'Waiting for the main painter' : 'Earlier drawing queued',
+          snapshot.mainBusy ? 'Waiting for DaVinci' : 'Earlier drawing queued',
         );
       else if (['paused', 'cancelled', 'queued'].includes(row.stage) && !pending)
         this.update(id, 'idle', 'Earlier drawings, when needed');

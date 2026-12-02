@@ -409,22 +409,22 @@ export function createCanvasController(ui: UiStore): CanvasController {
     const reviewing = [...backgroundPainterStages.values()].some((state) => state === 'reviewing');
     ui.update({
       refinementStatus: backgroundPainterError
-        ? 'Visual refinement paused · ' + backgroundPainterError
+        ? 'DaVinci minions paused · ' + backgroundPainterError
         : status.paused
-          ? 'Visual refinements paused'
+          ? 'DaVinci minions paused'
           : areBackgroundPaintersCancelled || status.cancelled
-            ? 'Visual refinements cancelled'
+            ? 'DaVinci minions cancelled'
             : active
-              ? `${active} cursor${active === 1 ? '' : 's'} · ${reviewing ? 'inspecting candidate pixels' : 'drawing and inspecting'}`
+              ? `${active} DaVinci minion${active === 1 ? '' : 's'} · ${reviewing ? 'inspecting candidate pixels' : 'drawing and inspecting'}`
               : status.mainBusy && pending
-                ? 'Main cursor has priority'
+                ? 'DaVinci has priority'
                 : pending
-                  ? 'Visual refinements queued'
-                  : 'No visual refinements running',
+                  ? 'DaVinci minions queued'
+                  : 'DaVinci minions idle',
       refinementButtonLabel:
         status.paused || status.cancelled || areBackgroundPaintersCancelled
-          ? 'Resume'
-          : 'Pause refinements',
+          ? 'Resume minions'
+          : 'Pause minions',
       areRefinementsPaused: status.paused,
     });
   }
@@ -612,9 +612,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
               point: undefined,
             });
           ui.update({
-            renderStatus: isFreeformDrawingEnabled
-              ? 'MAIN CURSOR · SKETCHING…'
-              : 'MODEL IS THINKING…',
+            renderStatus: isFreeformDrawingEnabled ? 'DaVinci · sketching…' : 'MODEL IS THINKING…',
           });
         }
         if (['ready', 'held', 'focused', 'idle'].includes(state)) {
