@@ -1,3 +1,4 @@
+const { clickCanvasMenu } = require('./browser-menu.cts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -116,7 +117,7 @@ const sharp = require('sharp');
     );
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
     if (!(await page.locator('#transcript').isVisible()))
-      await page.locator('#toggle-transcript').click();
+      await clickCanvasMenu(page, '#toggle-transcript');
     await page
       .locator('#transcript')
       .fill('Sketch the launch meeting, customer journey and proposed support team.');
@@ -125,8 +126,8 @@ const sharp = require('sharp');
         document.querySelectorAll('[data-freeform-scope]').length === 4 &&
         document.querySelectorAll('[data-drawing-cursor]').length === 0,
     );
-    await page.locator('#toggle-transcript').click();
-    await page.locator('#fit').click();
+    await clickCanvasMenu(page, '#toggle-transcript');
+    await clickCanvasMenu(page, '#fit');
     await page.waitForTimeout(500);
     const canonical = () =>
       page.evaluate(() => ({
@@ -148,7 +149,7 @@ const sharp = require('sharp');
     await page.waitForFunction(() => !document.querySelector('[data-completed-drawing]'));
     const light = await page.locator('#paint').screenshot();
     await page.screenshot({ path: path.join(out, 'light.png') });
-    await page.locator('#toggle-theme').click();
+    await clickCanvasMenu(page, '#toggle-theme');
     await page.waitForTimeout(300);
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
     assert.equal(
@@ -213,10 +214,10 @@ const sharp = require('sharp');
       assert.deepEqual([...pixel], [...rgb, 255]);
     }
     const download = page.waitForEvent('download');
-    await page.locator('#view-menu summary').click();
+    await page.locator('#view-menu > summary').click();
     await page.locator('#export').click();
     await (await download).saveAs(path.join(out, 'dark.svg'));
-    await page.locator('#view-menu summary').click();
+    await page.locator('#view-menu > summary').click();
     const exported = fs.readFileSync(path.join(out, 'dark.svg'), 'utf8');
     assert.match(exported, /fill="#151b1e"/);
     assert.match(exported, /fill: rgb\(225, 232, 229\)/);
@@ -228,7 +229,7 @@ const sharp = require('sharp');
       ),
       false,
     );
-    await page.locator('#toggle-theme').click();
+    await clickCanvasMenu(page, '#toggle-theme');
     await page.waitForTimeout(300);
     assert.deepEqual(await canonical(), before);
     assert.equal(
@@ -240,7 +241,7 @@ const sharp = require('sharp');
       light.equals(await page.locator('#paint').screenshot()),
       'Returning to light restores identical drawing pixels',
     );
-    await page.locator('#toggle-theme').click();
+    await clickCanvasMenu(page, '#toggle-theme');
     await page.reload();
     await page.waitForFunction(() => document.body.dataset.model === 'connected');
     assert.equal(
@@ -248,13 +249,13 @@ const sharp = require('sharp');
       'dark',
       'A saved choice is restored before first paint',
     );
-    await page.locator('#view-menu summary').click();
+    await page.locator('#view-menu > summary').click();
     await page.locator('#system-theme').click();
-    await page.locator('#view-menu summary').click();
+    await page.locator('#view-menu > summary').click();
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
-    await page.locator('#toggle-theme').click();
+    await clickCanvasMenu(page, '#toggle-theme');
     await page.emulateMedia({ colorScheme: 'light' });
     await page.emulateMedia({ colorScheme: 'dark' });
     assert.equal(
@@ -263,17 +264,17 @@ const sharp = require('sharp');
       'An explicit choice overrides subsequent OS changes',
     );
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator('#toggle-theme').click();
+    await clickCanvasMenu(page, '#toggle-theme');
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
       false,
     );
-    assert.equal(await page.locator('#toggle-theme').isVisible(), true);
+    assert.equal(await page.locator('#view-menu > summary').isVisible(), true);
     await page.screenshot({ path: path.join(out, 'mobile-dark.png') });
     assert.ok(calls.every((c) => c.appearance.mode === 'light'));
     const darkStart = calls.length;
     if (!(await page.locator('#transcript').isVisible()))
-      await page.locator('#toggle-transcript').click();
+      await clickCanvasMenu(page, '#toggle-transcript');
     await page.locator('#transcript').fill('Draw the launch meeting again in this appearance.');
     await page.waitForFunction(
       () =>
@@ -295,12 +296,12 @@ const sharp = require('sharp');
         'Both real in-app reviewer images match the declared dark appearance',
       );
     }
-    await page.locator('#toggle-transcript').click();
-    await page.locator('#fit').click();
+    await clickCanvasMenu(page, '#toggle-transcript');
+    await clickCanvasMenu(page, '#fit');
     await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(out, 'mobile-dark.png') });
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.locator('#toggle-examples').click();
+    await clickCanvasMenu(page, '#toggle-examples');
     await page.locator('#examples > button').first().click();
     await page.waitForTimeout(300);
     const contrast = await page.evaluate(async () => {

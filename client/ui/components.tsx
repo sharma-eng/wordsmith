@@ -33,7 +33,11 @@ export function Dialog({ id, titleId, isOpen, onClose, children, initialFocus }:
     const firstControl = overlay.current?.querySelector<HTMLElement>(initialFocus || 'button');
     firstControl?.focus();
     return () => {
-      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+        const menu = previousFocus.closest<HTMLDetailsElement>('#view-menu');
+        if (menu && !menu.open) menu.querySelector<HTMLElement>('summary')?.focus();
+        else previousFocus.focus();
+      }
     };
   }, [isOpen, initialFocus]);
 

@@ -237,6 +237,16 @@ fs.mkdirSync(artifacts, { recursive: true });
     );
     assert.ok(moving.time - reading.time < 6000, 'A ready canvas hands off without an extra delay');
     assert.equal(await page.locator('#transcript-panel').getAttribute('data-compact'), 'true');
+    assert.equal(
+      await page.locator('#toggle-theme').isVisible(),
+      false,
+      'Canvas controls stay behind one menu',
+    );
+    assert.equal(
+      await page.locator('#painters-active').isVisible(),
+      false,
+      'No working-count badge is shown',
+    );
     await page.screenshot({ path: path.join(artifacts, 'canvas-light.png') });
     await page.getByRole('button', { name: 'Expand transcript and painters', exact: true }).click();
     assert.equal(await page.locator('#transcript-panel').getAttribute('data-compact'), 'false');

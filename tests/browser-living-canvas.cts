@@ -242,7 +242,7 @@ const { chromium } = require('playwright');
       'Reduced motion disables entrances, movement, and ambient animation',
     );
     const download = page.waitForEvent('download');
-    await page.locator('#view-menu summary').click();
+    await page.locator('#view-menu > summary').click();
     await page.locator('#export').click();
     await (await download).saveAs('/tmp/spoken-living-canvas-export.svg');
     const exported = fs.readFileSync('/tmp/spoken-living-canvas-export.svg', 'utf8');
@@ -258,7 +258,7 @@ const { chromium } = require('playwright');
       null,
       'The exported diagram remains valid XML despite malformed provider text',
     );
-    await page.locator('#view-menu summary').click();
+    await page.locator('#view-menu > summary').click();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(50);
     assert.equal(
@@ -274,7 +274,7 @@ const { chromium } = require('playwright');
     );
     await page.screenshot({ path: '/tmp/spoken-living-canvas-mobile.png' });
     await page.locator('#mic').click();
-    await page.locator('#view-menu summary').click();
+    await page.locator('#view-menu > summary').click();
     await page.locator('#undo').click();
     assert.equal(await page.locator('[data-node]').count(), 5);
     await page.locator('#undo').click();

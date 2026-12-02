@@ -1,3 +1,4 @@
+const { clickCanvasMenu } = require('./browser-menu.cts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -316,7 +317,7 @@ const { chromium } = require('playwright');
       for (const element of copy.querySelectorAll('[style]')) element.removeAttribute('style');
       return copy.innerHTML;
     });
-    await page.locator('#toggle-theme').click();
+    await clickCanvasMenu(page, '#toggle-theme');
     assert.equal(
       await page.locator('#visual').evaluate((svg) => {
         const copy = svg.cloneNode(true);
@@ -328,7 +329,7 @@ const { chromium } = require('playwright');
     );
     assert.ok(!still.equals(await page.locator('#paint').screenshot()));
     await page.screenshot({ path: path.join(artifacts, 'dark.png') });
-    await page.locator('#toggle-theme').click();
+    await clickCanvasMenu(page, '#toggle-theme');
     await page.screenshot({ path: path.join(artifacts, 'light.png') });
     await page.locator('#mute').click();
     assert.equal(await page.evaluate(() => window.speechFixture.peers[0].tracks[0].enabled), false);

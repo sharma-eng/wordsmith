@@ -1,3 +1,4 @@
+const { clickCanvasMenu } = require('./browser-menu.cts');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -98,13 +99,13 @@ const { chromium } = require('playwright');
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await page.locator('#transcript-panel').isVisible(), true);
     await page.screenshot({ path: '/tmp/spoken-redesign-empty-desktop.png' });
-    await page.locator('#settings').click();
+    await clickCanvasMenu(page, '#settings');
     await page.locator('#key').fill('test-session-key');
     await page.locator('#connect').click();
     await page.locator('#config').waitFor({ state: 'hidden' });
     assert.match(await page.locator('#model-message').textContent(), /Connected to gpt-4.1-mini/);
     assert.match(await page.locator('#mode').textContent(), /AI connected/);
-    await page.locator('#type-instead').click();
+    await clickCanvasMenu(page, '#type-instead');
     await page
       .locator('#transcript')
       .fill('The web application calls an API that writes to Postgres.');
@@ -145,7 +146,7 @@ const { chromium } = require('playwright');
     await page.locator('#mic').click();
     await page.locator('#clear').click();
     assert.match(await page.locator('#count').textContent(), /0 components/);
-    await page.locator('#toggle-examples').click();
+    await clickCanvasMenu(page, '#toggle-examples');
     await page.locator('#examples button').first().click();
     assert.match(await page.locator('#count').textContent(), /6 components · 5 connections/);
     await page.evaluate(() => document.fonts.ready);
@@ -157,13 +158,13 @@ const { chromium } = require('playwright');
     await page.mouse.move(canvasRect.x + 165, canvasRect.y + 130);
     await page.mouse.up();
     assert.notEqual(await page.locator('#visual').getAttribute('viewBox'), beforePan);
-    await page.locator('#fit').click();
-    await page.locator('#view-menu summary').click();
+    await clickCanvasMenu(page, '#fit');
+    await page.locator('#view-menu > summary').click();
     await page.locator('#present').click();
     assert.equal(await page.locator('#exit-presentation').isVisible(), true);
     await page.locator('#exit-presentation').click();
     if (!(await page.locator('#transcript').isVisible()))
-      await page.locator('#toggle-transcript').click();
+      await clickCanvasMenu(page, '#toggle-transcript');
     assert.equal(await page.locator('#transcript-panel').isVisible(), true);
     await page.locator('#close-transcript').click();
     await page.locator('body').click({ position: { x: 8, y: 300 } });
@@ -174,7 +175,7 @@ const { chromium } = require('playwright');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: '/tmp/spoken-redesign-canvas-mobile.png' });
     if (!(await page.locator('#transcript').isVisible()))
-      await page.locator('#toggle-transcript').click();
+      await clickCanvasMenu(page, '#toggle-transcript');
     await page.locator('#clear').click();
     await page.locator('#close-transcript').click();
     await page.screenshot({ path: '/tmp/spoken-redesign-empty-mobile.png' });
@@ -184,14 +185,14 @@ const { chromium } = require('playwright');
     await page.screenshot({ path: '/tmp/davinci-mute-mobile.png' });
     await page.locator('#mute').click();
     await page.locator('#mic').click();
-    await page.locator('#settings').click();
+    await clickCanvasMenu(page, '#settings');
     await page.screenshot({ path: '/tmp/spoken-redesign-settings-mobile.png' });
     await page.locator('#close-connection').click();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
     assert.equal(overflow, false, 'Mobile layout stays within viewport');
     await page.setViewportSize({ width: 1280, height: 900 });
     rejectConnection = true;
-    await page.locator('#settings').click();
+    await clickCanvasMenu(page, '#settings');
     await page.locator('#connect').click();
     await page.waitForFunction(() =>
       document.getElementById('connection-feedback').textContent.includes('API key was rejected'),

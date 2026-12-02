@@ -1,3 +1,4 @@
+const { clickCanvasMenu } = require('./browser-menu.cts');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -67,7 +68,7 @@ const { chromium } = require('playwright');
     let page = await desktop.newPage();
     await page.addInitScript(() => localStorage.setItem('davinci:onboarding-complete', 'yes'));
     await page.goto('https://canvas.test/');
-    await page.locator('#settings').click();
+    await clickCanvasMenu(page, '#settings');
     await page.locator('#key').fill(fixtureKey);
     await page.locator('#connect').click();
     await page.locator('#config').waitFor({ state: 'hidden' });
@@ -83,19 +84,19 @@ const { chromium } = require('playwright');
       (await phone.cookies()).filter((cookie) => cookie.name === '__Host-spoken-model'),
       [],
     );
-    await mobile.locator('#settings').click();
+    await clickCanvasMenu(mobile, '#settings');
     assert.equal(await mobile.locator('#key').isDisabled(), true);
     assert.equal(await mobile.locator('#key').inputValue(), '');
     assert.equal((await mobile.locator('#connect').textContent()).trim(), 'Test saved connection');
     assert.equal(await mobile.locator('#disconnect').textContent(), 'Disconnect app');
     await mobile.locator('#close-connection').click();
-    await mobile.locator('#type-instead').click();
+    await clickCanvasMenu(mobile, '#type-instead');
     await mobile.locator('#transcript').fill('An idea from a different device.');
     await mobile.waitForFunction(
       () => document.querySelectorAll('#visual [data-node]').length === 1,
     );
     assert.equal(generated, 1);
-    await mobile.locator('#settings').click();
+    await clickCanvasMenu(mobile, '#settings');
     await mobile.locator('#disconnect').click();
     await mobile.locator('#config').waitFor({ state: 'hidden' });
     await page.reload();

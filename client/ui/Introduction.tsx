@@ -225,7 +225,6 @@ export function Introduction({
                     <Icon name="mic" />
                     Speak your idea
                   </button>
-                  <span>No drawing needed. Just a thought.</span>
                 </div>
               )}
               {isSpeakingStage && (

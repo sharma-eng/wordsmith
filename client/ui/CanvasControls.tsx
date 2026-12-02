@@ -34,62 +34,13 @@ export function Header({ state, actions }: ControlProps) {
         <span className="brand-wordmark">
           DaVinci<span className="brand-dot">.</span>
         </span>
-        <span className="brand-note">a living canvas</span>
+        <span className="brand-tagline">A canvas for thinking out loud.</span>
       </a>
-      <div className="session-title">
+      <div className="sr-only">
         <span id="canvas-title">{state.title}</span>
         <span id="render-status">{state.renderStatus}</span>
       </div>
       <nav className="header-actions" aria-label="Canvas controls">
-        <button
-          id="toggle-examples"
-          className="text-control"
-          aria-expanded={state.isExamplesOpen}
-          aria-controls="examples-panel"
-          onClick={() => actions?.toggleExamples()}
-        >
-          Examples
-        </button>
-        <button
-          id="toggle-transcript"
-          className="icon-control"
-          aria-label={
-            state.isTranscriptOpen && state.isTranscriptCompact
-              ? 'Expand transcript'
-              : state.isTranscriptOpen
-                ? 'Close transcript'
-                : 'Open transcript'
-          }
-          aria-expanded={state.isTranscriptOpen}
-          aria-controls="transcript-panel"
-          title="Transcript · T"
-          onClick={() => actions?.toggleTranscript()}
-        >
-          <Icon name="transcript" />
-        </button>
-        <button
-          id="toggle-theme"
-          className="icon-control"
-          aria-label={themeLabel}
-          aria-pressed={state.theme === 'dark'}
-          title={themeLabel}
-          onClick={() => actions?.toggleTheme()}
-        >
-          <Icon name={state.theme === 'dark' ? 'sun' : 'moon'} iconId="theme-icon" />
-        </button>
-        <button
-          id="settings"
-          className="model-control"
-          aria-label="Model connection"
-          aria-describedby="mode"
-          onClick={() => actions?.openModelDialog()}
-        >
-          <span className="connection-dot" />
-          <span>Model</span>
-          <span id="mode" className="sr-only">
-            {state.modelStatusLabel}
-          </span>
-        </button>
         <details
           id="view-menu"
           className="view-menu"
@@ -99,10 +50,66 @@ export function Header({ state, actions }: ControlProps) {
               actions?.setViewMenuOpen(event.currentTarget.open);
           }}
         >
-          <summary className="icon-control" aria-label="More canvas tools" title="Canvas tools">
+          <summary className="menu-toggle" aria-label="Open menu" title="Menu">
+            <span>Menu</span>
             <Icon name="more" />
           </summary>
           <div className="menu-content">
+            <button
+              id="toggle-examples"
+              className="text-control"
+              aria-expanded={state.isExamplesOpen}
+              aria-controls="examples-panel"
+              onClick={() => actions?.toggleExamples()}
+            >
+              Examples
+            </button>
+            <button
+              id="toggle-transcript"
+              className="menu-item"
+              aria-label={
+                state.isTranscriptOpen && state.isTranscriptCompact
+                  ? 'Expand transcript'
+                  : state.isTranscriptOpen
+                    ? 'Close transcript'
+                    : 'Open transcript'
+              }
+              aria-expanded={state.isTranscriptOpen}
+              aria-controls="transcript-panel"
+              title="Transcript · T"
+              onClick={() => actions?.toggleTranscript()}
+            >
+              <span>Transcript &amp; painters</span>
+              <Icon name="transcript" />
+            </button>
+            <button
+              id="toggle-theme"
+              className="menu-item"
+              aria-label={themeLabel}
+              aria-pressed={state.theme === 'dark'}
+              title={themeLabel}
+              onClick={() => actions?.toggleTheme()}
+            >
+              <span>{state.theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+              <Icon name={state.theme === 'dark' ? 'sun' : 'moon'} iconId="theme-icon" />
+            </button>
+            <button
+              id="settings"
+              className="model-control"
+              aria-label="Model connection"
+              aria-describedby="mode"
+              onClick={() => actions?.openModelDialog()}
+            >
+              <span className="connection-dot" />
+              <span>Model</span>
+              <span id="mode" className="sr-only">
+                {state.modelStatusLabel}
+              </span>
+            </button>
+
+            <button id="type-instead" onClick={() => actions?.openTranscript()}>
+              Write an idea <Icon name="arrow" className="arrow-icon" />
+            </button>
             <span className="menu-label">APPEARANCE</span>
             <button
               id="system-theme"
@@ -128,20 +135,22 @@ export function Header({ state, actions }: ControlProps) {
               Component library
             </button>
             <div className="menu-divider" />
-            <span className="menu-label">ARRANGEMENT</span>
-            <div id="tabs" className="layout-options">
-              {layouts.map(([value, label]) => (
-                <button
-                  key={value}
-                  data-type={value}
-                  className={state.selectedLayout === value ? 'active' : ''}
-                  onClick={() => actions?.selectLayout(value)}
-                >
-                  {label}
-                </button>
-              ))}
+            <div className="menu-section">
+              <span className="menu-label">ARRANGEMENT</span>
+              <div id="tabs" className="layout-options">
+                {layouts.map(([value, label]) => (
+                  <button
+                    key={value}
+                    data-type={value}
+                    className={state.selectedLayout === value ? 'active' : ''}
+                    onClick={() => actions?.selectLayout(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="menu-divider" />
             </div>
-            <div className="menu-divider" />
             <button id="undo" disabled={!state.canUndo} onClick={() => actions?.undoVisual()}>
               Undo last visual
             </button>
@@ -153,6 +162,52 @@ export function Header({ state, actions }: ControlProps) {
               Export SVG
             </button>
             <div className="menu-divider" />
+            <span id="motion-caption" className="sr-only" hidden={!state.showMotionCaption}>
+              {state.motionCaption}
+            </span>
+            <div id="illustration-controls" className="menu-playback" hidden={!state.showMotion}>
+              <button
+                id="pause-motion"
+                aria-pressed={state.isMotionPaused}
+                onClick={() => actions?.toggleMotion()}
+              >
+                {state.isMotionPaused ? 'Play motion' : 'Pause motion'}
+              </button>
+              <button
+                id="next-frame"
+                hidden={!state.hasAlgorithmSteps}
+                onClick={() => actions?.nextAnimationFrame()}
+              >
+                Next step
+              </button>
+              <button
+                id="replay-motion"
+                hidden={!state.hasAlgorithmSteps}
+                onClick={() => actions?.replayAnimation()}
+              >
+                Replay
+              </button>
+            </div>
+
+            <div className="menu-zoom" aria-label="Zoom controls">
+              <button
+                id="follow"
+                aria-pressed={state.isFollowing}
+                title="Keep the current idea in view"
+                onClick={() => actions?.toggleFollow()}
+              >
+                Follow
+              </button>
+              <button id="zoom-out" aria-label="Zoom out" onClick={() => actions?.zoomOut()}>
+                −
+              </button>
+              <button id="fit" title="Fit entire canvas" onClick={() => actions?.fitCanvas()}>
+                <span id="zoom-level">{state.zoomLabel}</span>
+              </button>
+              <button id="zoom-in" aria-label="Zoom in" onClick={() => actions?.zoomIn()}>
+                +
+              </button>
+            </div>
             <span className="menu-label">SESSION</span>
             <button id="open-recording" onClick={() => actions?.openRecording()}>
               Recording &amp; downloads
@@ -183,7 +238,7 @@ export function ExamplesPanel({ state, actions }: ControlProps) {
       hidden={!state.isExamplesOpen}
     >
       <div className="panel-heading">
-        <span className="micro-label">A FEW STARTING POINTS</span>
+        <span className="micro-label">EXAMPLES</span>
         <button
           id="close-examples"
           className="icon-control"
@@ -193,7 +248,6 @@ export function ExamplesPanel({ state, actions }: ControlProps) {
           <Icon name="close" />
         </button>
       </div>
-      <h2>Borrow a thought.</h2>
       <div id="examples" className="example-list">
         {preparedExamples.map((example, index) => (
           <button key={example.label} onClick={() => actions?.showExample(index)}>
@@ -206,7 +260,6 @@ export function ExamplesPanel({ state, actions }: ControlProps) {
       <button id="demo" className="demo-control" onClick={() => actions?.toggleDemo()}>
         {state.demoLabel} <Icon name="arrow" className="arrow-icon" />
       </button>
-      <p className="panel-note">Prepared examples. Your own ideas use your connected model.</p>
     </section>
   );
 }
@@ -265,7 +318,7 @@ export function MicrophoneControls({ state, actions }: ControlProps) {
             <Icon name={state.isMicrophoneMuted ? 'mic-off' : 'mic'} iconId="mic-icon" />
           </span>
           <span id="mic-label">{state.microphoneLabel}</span>
-          <kbd>space</kbd>
+          <kbd className="sr-only">space</kbd>
         </button>
         <button
           id="mute"
@@ -280,7 +333,7 @@ export function MicrophoneControls({ state, actions }: ControlProps) {
           <span id="mute-label">{state.isMicrophoneMuted ? 'Unmute' : 'Mute'}</span>
         </button>
       </div>
-      <p id="status" role="status">
+      <p id="status" className="sr-only" role="status">
         {state.microphoneStatus}
       </p>
     </div>

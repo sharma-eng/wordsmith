@@ -1,3 +1,4 @@
+const { clickCanvasMenu } = require('./browser-menu.cts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -135,6 +136,16 @@ const { chromium } = require('playwright');
       () =>
         document.body.dataset.model === 'connected' && document.body.dataset.renderer === 'pixi',
     );
+    assert.equal(
+      await page.locator('[data-drawing-cursor^="refine-"]').count(),
+      0,
+      'Minion cursors are absent before refinement starts',
+    );
+    assert.equal(
+      await page.locator('.painter-row[aria-hidden="true"]').count(),
+      2,
+      'Idle minions are absent from the visible session rail',
+    );
     const firstText =
       'Draw our launch team as a boat with two red sails beside a customer journey landscape.';
     await page.locator('#transcript').fill(firstText);
@@ -172,12 +183,6 @@ const { chromium } = require('playwright');
       .locator('#transcript')
       .fill(firstText + ' Add a customer waiting under a blue umbrella.');
     await send(0, first.slice(cut));
-    await waitCalls('/api/refine', 2);
-    await waitCalls('/api/scene', 2);
-    await page.waitForFunction(
-      () =>
-        document.querySelectorAll('[data-drawing-cursor][data-cursor-active="true"]').length === 3,
-    );
     await page.waitForFunction(
       (id) =>
         Number(
@@ -192,6 +197,12 @@ const { chromium } = require('playwright');
     assert.equal(
       await page.locator(completion(scene.drawings[1].id)).getAttribute('data-completed-by'),
       'main',
+    );
+    await waitCalls('/api/refine', 2);
+    await waitCalls('/api/scene', 2);
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll('[data-drawing-cursor][data-cursor-active="true"]').length === 3,
     );
     await page.waitForFunction(() => {
       const mainChip = document
@@ -229,7 +240,7 @@ const { chromium } = require('playwright');
     );
     await page.screenshot({ path: path.join(artifacts, 'painters-and-completion-light.png') });
     const lightPaper = await page.locator(`${main} [data-cursor-pointer]`).getAttribute('stroke');
-    await page.locator('#toggle-theme').click();
+    await clickCanvasMenu(page, '#toggle-theme');
     await page.waitForFunction(
       (light) =>
         document

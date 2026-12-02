@@ -29,77 +29,11 @@ const DrawingSurface = memo(function DrawingSurface() {
   );
 });
 
-function DrawingCanvas({ state, actions }: ControlProps) {
+function DrawingCanvas({ state }: ControlProps) {
   return (
     <main id="canvas" aria-label="Visual canvas">
       <DrawingSurface />
-      <span id="motion-caption" className="motion-caption" hidden={!state.showMotionCaption}>
-        {state.motionCaption}
-      </span>
-      <div id="illustration-controls" className="illustration-controls" hidden={!state.showMotion}>
-        <button
-          id="pause-motion"
-          aria-pressed={state.isMotionPaused}
-          onClick={() => actions?.toggleMotion()}
-        >
-          {state.isMotionPaused ? 'Play motion' : 'Pause motion'}
-        </button>
-        <button
-          id="next-frame"
-          hidden={!state.hasAlgorithmSteps}
-          onClick={() => actions?.nextAnimationFrame()}
-        >
-          Next step
-        </button>
-        <button
-          id="replay-motion"
-          hidden={!state.hasAlgorithmSteps}
-          onClick={() => actions?.replayAnimation()}
-        >
-          Replay
-        </button>
-      </div>
-      <div id="empty-state" className="empty-state" hidden={state.hasScene}>
-        <div className="thought-mark" aria-hidden="true">
-          <svg viewBox="0 0 110 56">
-            <path d="M8 28h17c10 0 11-18 20-18s10 36 20 36 10-18 20-18h17" />
-            <circle cx="8" cy="28" r="2.5" />
-            <circle cx="102" cy="28" r="2.5" />
-          </svg>
-        </div>
-        <h1>
-          Talk it
-          <br />
-          <em>into view.</em>
-        </h1>
-        <p>A canvas for thinking out loud.</p>
-        <button
-          id="type-instead"
-          className="type-instead"
-          onClick={() => actions?.openTranscript()}
-        >
-          Or start with a few words <Icon name="arrow" className="arrow-icon" />
-        </button>
-      </div>
-      <div className="zoom-tools" aria-label="Zoom controls">
-        <button
-          id="follow"
-          aria-pressed={state.isFollowing}
-          title="Keep the current idea in view"
-          onClick={() => actions?.toggleFollow()}
-        >
-          Follow
-        </button>
-        <button id="zoom-out" aria-label="Zoom out" onClick={() => actions?.zoomOut()}>
-          −
-        </button>
-        <button id="fit" title="Fit entire canvas" onClick={() => actions?.fitCanvas()}>
-          <span id="zoom-level">{state.zoomLabel}</span>
-        </button>
-        <button id="zoom-in" aria-label="Zoom in" onClick={() => actions?.zoomIn()}>
-          +
-        </button>
-      </div>
+      <div id="empty-state" hidden={state.hasScene} />
     </main>
   );
 }
@@ -145,16 +79,10 @@ export function App() {
         <ExamplesPanel state={state} actions={actions} />
         <SessionPanel state={state} actions={actions} />
         <MicrophoneControls state={state} actions={actions} />
-        <footer className="canvas-footer">
-          <span className="folio">
-            W <span>01</span>
-          </span>
+        <div className="sr-only">
           <span id="count">{state.visualCount}</span>
-          <span id="latency" className="sr-only">
-            {state.latency}
-          </span>
-          <span className="session-note">A thought, in progress.</span>
-        </footer>
+          <span id="latency">{state.latency}</span>
+        </div>
         <button
           id="exit-presentation"
           className="exit-presentation"

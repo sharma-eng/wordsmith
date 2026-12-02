@@ -80,7 +80,7 @@ function PainterActivity({ session }: { session: SessionView }) {
     <>
       <div className="session-section-heading">
         <span>DaVinci &amp; minions</span>
-        <span id="painters-active" role="status">
+        <span id="painters-active" hidden>
           {session.activity}
         </span>
       </div>
@@ -90,6 +90,8 @@ function PainterActivity({ session }: { session: SessionView }) {
           id={`painter-${painter.id}`}
           className={`painter-row painter-${painter.id}`}
           data-stage={painter.stage}
+          data-visible={painter.id === 'main' || painter.isBusy}
+          aria-hidden={painter.id !== 'main' && !painter.isBusy}
           aria-busy={painter.isBusy}
         >
           <span className="painter-number" aria-hidden="true">
@@ -311,9 +313,6 @@ export function SessionPanel({ state, actions }: ControlProps) {
         </span>
       </div>
       <TranscriptPanel transcript={state.transcript} session={state.session} actions={actions} />
-      <span className="compact-painter-summary">
-        DaVinci · {state.session.painters[0].label} · {state.session.activity}
-      </span>
       <section className="session-painters" aria-label="DaVinci and minion activity">
         <PainterActivity session={state.session} />
         <div

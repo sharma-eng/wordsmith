@@ -1,3 +1,4 @@
+const { clickCanvasMenu } = require('./browser-menu.cts');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -132,7 +133,7 @@ const { chromium } = require('playwright');
       false,
       'The default rail does not steal microphone keyboard focus',
     );
-    await page.locator('#settings').click();
+    await clickCanvasMenu(page, '#settings');
     assert.equal(await page.locator('#key').isVisible(), false);
     assert.equal(await page.locator('#connect').isVisible(), false);
     await page.locator('#close-connection').click();
@@ -193,7 +194,7 @@ const { chromium } = require('playwright');
     );
     assert.equal(await page.locator('#painters-active').textContent(), '3 working');
     await page.screenshot({ path: path.join(out, 'painters-light.png') });
-    await page.locator('#toggle-theme').click();
+    await clickCanvasMenu(page, '#toggle-theme');
     await page.waitForTimeout(100);
     await page.screenshot({ path: path.join(out, 'painters-dark.png') });
     const review = await page.evaluate(() =>
@@ -260,7 +261,7 @@ const { chromium } = require('playwright');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator('#transcript-panel').waitFor({ state: 'hidden' });
     assert.equal(await page.locator('#transcript-panel').isVisible(), false);
-    await page.locator('#toggle-transcript').click();
+    await clickCanvasMenu(page, '#toggle-transcript');
     assert.equal(await page.locator('#transcript-panel').isVisible(), true);
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),

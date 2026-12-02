@@ -1,3 +1,4 @@
+const { clickCanvasMenu } = require('./browser-menu.cts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -94,10 +95,10 @@ const { chromium } = require('playwright');
     await page.goto('https://canvas.test/');
     await page.waitForFunction(() => document.body.dataset.model === 'connected');
     await page.evaluate(() => document.fonts.ready);
-    await page.locator('#view-menu summary').click();
+    await page.locator('#view-menu > summary').click();
     await page.locator('#catalog-mode').click();
     async function sample(index, screenshot) {
-      await page.locator('#toggle-examples').click();
+      await clickCanvasMenu(page, '#toggle-examples');
       await page.locator('#examples button').nth(index).click();
       await page.screenshot({ path: screenshot });
     }
@@ -114,7 +115,7 @@ const { chromium } = require('playwright');
     assert.equal(await page.locator('#visual').getAttribute('data-composition'), 'layers');
     assert.equal(await page.locator('[data-region]').count(), 2);
     if (!(await page.locator('#transcript').isVisible()))
-      await page.locator('#toggle-transcript').click();
+      await clickCanvasMenu(page, '#toggle-transcript');
     await page.locator('#clear').click();
     await page
       .locator('#transcript')
@@ -137,7 +138,7 @@ const { chromium } = require('playwright');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     const wide = await page.locator('#visual').getAttribute('viewBox');
     if (!(await page.locator('#transcript').isVisible()))
-      await page.locator('#toggle-transcript').click();
+      await clickCanvasMenu(page, '#toggle-transcript');
     await page
       .locator('#transcript')
       .fill(
@@ -167,10 +168,10 @@ const { chromium } = require('playwright');
     assert.ok(metricBounds.width >= 170, 'Following the idea keeps phone text legible');
     assert.ok(metricBounds.x >= 0 && metricBounds.x + metricBounds.width <= 390);
     await page.screenshot({ path: '/tmp/spoken-rich-follow-mobile.png' });
-    await page.locator('#fit').click();
+    await clickCanvasMenu(page, '#fit');
     assert.equal(await page.locator('#follow').getAttribute('aria-pressed'), 'false');
     const overview = await page.locator('#visual').getAttribute('viewBox');
-    await page.locator('#follow').click();
+    await clickCanvasMenu(page, '#follow');
     assert.equal(await page.locator('#follow').getAttribute('aria-pressed'), 'true');
     assert.notEqual(await page.locator('#visual').getAttribute('viewBox'), overview);
     const rect = await page.locator('#visual').boundingBox();
@@ -183,10 +184,10 @@ const { chromium } = require('playwright');
       'false',
       'Manual panning takes precedence over automatic following',
     );
-    await page.locator('#follow').click();
+    await clickCanvasMenu(page, '#follow');
     const still = await page.locator('#visual').innerHTML();
     if (!(await page.locator('#transcript').isVisible()))
-      await page.locator('#toggle-transcript').click();
+      await clickCanvasMenu(page, '#toggle-transcript');
     await page
       .locator('#transcript')
       .fill(
@@ -216,7 +217,7 @@ const { chromium } = require('playwright');
     );
     assert.equal(await page.locator('[data-node="launch"]').getAttribute('data-state'), 'proposed');
     const download = page.waitForEvent('download');
-    await page.locator('#view-menu summary').click();
+    await page.locator('#view-menu > summary').click();
     await page.locator('#export').click();
     await (await download).saveAs('/tmp/spoken-rich-export.svg');
     const exported = fs.readFileSync('/tmp/spoken-rich-export.svg', 'utf8');

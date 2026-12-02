@@ -394,11 +394,12 @@ export class CursorOverlay {
       ? (Math.sin((record.pulseElapsedMs * Math.PI * 2) / 2100) + 1) / 2
       : 0.5;
     const strength = isMain ? 0.72 + wave * 0.28 : 0.88 + wave * 0.12;
+    const arrival = isMain ? 0 : 1 - smoothPresence(record.pulseElapsedMs / 1200);
     const opacity = isMain ? [0.045, 0.08, 0.15] : [0.022, 0.04, 0.08];
     const radii = isMain ? [24, 16, 10] : [18, 12, 7];
     record.glow.forEach((circle, index) => {
       circle.setAttribute('r', String(radii[index] * (0.96 + wave * (isMain ? 0.08 : 0.035))));
-      circle.setAttribute('opacity', String(opacity[index] * strength));
+      circle.setAttribute('opacity', String(opacity[index] * strength * (1 + arrival * 0.3)));
     });
     record.ring.setAttribute('r', String((isMain ? 17 : 12) + wave * (isMain ? 3 : 1)));
     record.ring.setAttribute('opacity', String((isMain ? 0.2 : 0.1) * strength));

@@ -1,3 +1,4 @@
+const { clickCanvasMenu } = require('./browser-menu.cts');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -172,9 +173,9 @@ const sharp = require('sharp');
       6,
       'Painter status updates preserve the text cursor',
     );
-    for (let count = 0; count < 4; count++) await page.locator('#toggle-transcript').click();
+    for (let count = 0; count < 4; count++) await clickCanvasMenu(page, '#toggle-transcript');
     assert.equal(await page.locator('#transcript').inputValue(), transcript);
-    await page.locator('#settings').click();
+    await clickCanvasMenu(page, '#settings');
     assert.equal(await page.locator('#key').isVisible(), false);
     assert.equal(await page.locator('#owner-signin').isVisible(), true);
     assert.equal(
@@ -185,10 +186,12 @@ const sharp = require('sharp');
     );
     await page.keyboard.press('Escape');
     assert.equal(
-      await page.locator('#settings').evaluate((element) => element === document.activeElement),
+      await page
+        .locator('#view-menu > summary')
+        .evaluate((element) => element === document.activeElement),
       true,
     );
-    await page.locator('#toggle-theme').click();
+    await clickCanvasMenu(page, '#toggle-theme');
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
     assert.equal(
       await page.evaluate(() => window.originalPaint === document.getElementById('paint')),
@@ -230,7 +233,7 @@ const sharp = require('sharp');
     );
     assert.equal(await page.locator('#transcript').inputValue(), '');
     assert.equal(await page.locator('body').getAttribute('data-model'), 'missing');
-    await page.locator('#toggle-examples').click();
+    await clickCanvasMenu(page, '#toggle-examples');
     await page.locator('#examples > button').first().click();
     await page.waitForFunction(() => document.querySelectorAll('[data-node]').length === 6);
     await page.waitForTimeout(350);

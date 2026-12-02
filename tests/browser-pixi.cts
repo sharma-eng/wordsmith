@@ -1,3 +1,4 @@
+const { clickCanvasMenu } = require('./browser-menu.cts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -109,7 +110,7 @@ const { chromium } = require('playwright');
       );
     }
     assert.equal(await page.locator('#paint').getAttribute('data-engine'), 'pixi');
-    await page.locator('#view-menu summary').click();
+    await page.locator('#view-menu > summary').click();
     await page.locator('#catalog-mode').click();
     await page.locator('#mic').click();
     async function speak(text, scene) {
@@ -126,7 +127,7 @@ const { chromium } = require('playwright');
       );
     }
     await speak(pressureStory.stages[0].text, pressureStory.stages[0].scene);
-    await page.locator('#fit').click();
+    await clickCanvasMenu(page, '#fit');
     await page.waitForFunction(
       () => Number(document.getElementById('paint').dataset.waiting) > 3,
       null,
@@ -213,7 +214,7 @@ const { chromium } = require('playwright');
       'Reduced motion freezes the visible GPU scene',
     );
     const download = page.waitForEvent('download');
-    await page.locator('#view-menu summary').click();
+    await page.locator('#view-menu > summary').click();
     await page.locator('#export').click();
     await (await download).saveAs('/tmp/spoken-pixi-export.svg');
     const exported = fs.readFileSync('/tmp/spoken-pixi-export.svg', 'utf8');
@@ -226,7 +227,7 @@ const { chromium } = require('playwright');
       ),
       false,
     );
-    await page.locator('#view-menu summary').click();
+    await page.locator('#view-menu > summary').click();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(100);
     assert.equal(
@@ -235,7 +236,7 @@ const { chromium } = require('playwright');
     );
     await page.screenshot({ path: '/tmp/spoken-pixi-mobile.png' });
     if (!(await page.locator('#transcript').isVisible()))
-      await page.locator('#toggle-transcript').click();
+      await clickCanvasMenu(page, '#toggle-transcript');
     await page.locator('#clear').click();
     await page.waitForFunction(() => document.getElementById('paint').dataset.empty === 'true');
     assert.equal(await page.locator('#paint').getAttribute('data-particles'), '0');

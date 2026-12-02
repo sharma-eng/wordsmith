@@ -1910,7 +1910,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
   };
   const closeTranscript = () => {
     setTranscriptOpen(false);
-    getElement('toggle-transcript').focus();
+    document.querySelector<HTMLElement>('#view-menu > summary')?.focus();
   };
   const openTranscript = () => {
     ui.update({ isTranscriptCompact: false });
@@ -1921,7 +1921,7 @@ export function createCanvasController(ui: UiStore): CanvasController {
     saveLocalSetting('davinci:compact-transcript', 'on');
     ui.update({ isTranscriptCompact: true });
     setTranscriptOpen(true, { focus: false });
-    getElement('toggle-transcript').focus();
+    document.querySelector<HTMLElement>('#view-menu > summary')?.focus();
   };
   const toggleExamples = () => setExamplesOpen(!ui.getSnapshot().isExamplesOpen);
   const closeExamples = () => setExamplesOpen(false);
