@@ -2135,6 +2135,10 @@ export function createCanvasController(ui: UiStore): CanvasController {
         ui.update({ onboardingPhase: 'off' });
         minimizeTranscript();
       },
+      resetIntroduction() {
+        saveLocalSetting('davinci:onboarding-complete', 'no');
+        window.location.reload();
+      },
       showExample(index: number) {
         const example = preparedExamples[index];
         if (example) showPreparedExample(example);

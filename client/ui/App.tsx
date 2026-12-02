@@ -79,6 +79,21 @@ export function App() {
         <ExamplesPanel state={state} actions={actions} />
         <SessionPanel state={state} actions={actions} />
         <MicrophoneControls state={state} actions={actions} />
+        <button
+          id="reset-introduction"
+          className="reset-introduction"
+          hidden={state.onboardingPhase !== 'off' || state.isPresentationMode}
+          disabled={
+            state.recording.isBusy ||
+            state.recording.isSaving ||
+            state.recording.exportProgress !== null
+          }
+          aria-label="Reset onboarding"
+          title="Replay the DaVinci introduction"
+          onClick={() => actions?.resetIntroduction()}
+        >
+          Reset intro
+        </button>
         <div className="sr-only">
           <span id="count">{state.visualCount}</span>
           <span id="latency">{state.latency}</span>

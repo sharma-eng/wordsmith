@@ -86,6 +86,7 @@ export interface CanvasActions {
   acquireMicrophone(): Promise<import('../microphone.ts').MicrophoneLease>;
   startFirstThought(): void;
   finishIntroduction(): void;
+  resetIntroduction(): void;
   toggleTheme(): void;
   useSystemTheme(): void;
   updateTranscript(transcript: string): void;

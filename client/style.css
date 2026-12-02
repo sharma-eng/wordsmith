@@ -2035,6 +2035,35 @@ html[data-onboarding='moving'] .site-header .brand {
   font-size: 14px;
   color: var(--muted);
 }
+.reset-introduction {
+  position: fixed;
+  right: 24px;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  min-height: 36px;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  opacity: 0.65;
+  transition: opacity 250ms ease;
+}
+.reset-introduction:hover,
+.reset-introduction:focus-visible {
+  opacity: 1;
+}
+.reset-introduction:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+@media (max-width: 600px) {
+  .reset-introduction {
+    right: 10px;
+    bottom: calc(5px + env(safe-area-inset-bottom, 0px));
+  }
+  .voice-dock {
+    bottom: calc(52px + env(safe-area-inset-bottom, 0px));
+  }
+}
 .microphone-welcome {
   position: absolute;
   left: 50%;
