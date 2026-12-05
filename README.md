@@ -68,6 +68,8 @@ Protocol 4 uses a strict, bounded schema with up to 16 nodes, 32 edges, four gro
 
 ## Model access
 
+For a custom domain, set `CANVAS_CONNECTION_ORIGIN` to the original Site origin where the app connection was saved, for example `https://original-site.example`. Keep it stable across domain aliases. This lets both addresses reuse the existing encrypted server connection without copying or replacing the API key. Browser connection cookies remain scoped to their own origin.
+
 Configure `OPENAI_API_KEY` as a Sites runtime secret using the OpenAI Developers plugin's `openai-platform-api-key` skill and its approval flow. `OPENAI_MODEL` defaults to `gpt-4.1-mini` and can be set as a runtime variable. Do not put keys in source, the hosting manifest, or chat.
 
 The Model connection panel runs a small non-streaming model request when Connect is pressed. It shows a checking state, validates model access, and reports rejected keys, quota/billing errors, and network failures beside the button. The panel is rendered in the page and does not require native dialog support.

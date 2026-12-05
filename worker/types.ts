@@ -15,6 +15,7 @@ export interface Environment {
   OPENAI_MODEL?: string;
   CANVAS_OWNER_EMAIL?: string;
   CANVAS_COOKIE_SECRET?: string;
+  CANVAS_CONNECTION_ORIGIN?: string;
   CANVAS_MAIN_MODEL?: string;
   CANVAS_REFINE_MODEL?: string;
   CANVAS_REVIEW_MODEL?: string;

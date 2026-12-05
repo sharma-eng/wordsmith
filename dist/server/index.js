@@ -1843,8 +1843,9 @@ async function appConnectionRow(env) {
     return await env.DB.prepare("SELECT encrypted_connection FROM app_model_connection WHERE id = 1").first();
   }
 }
-function appConnectionContext(request) {
-  return connectionEncoder.encode("spoken-app-model:v1:" + new URL(request.url).origin);
+function appConnectionContext(request, env) {
+  const origin = new URL(env.CANVAS_CONNECTION_ORIGIN || request.url).origin;
+  return connectionEncoder.encode("spoken-app-model:v1:" + origin);
 }
 async function readAppConnection(request, env) {
   if (!env.DB || !env.CANVAS_COOKIE_SECRET)
@@ -1873,7 +1874,7 @@ async function readAppConnection(request, env) {
       {
         name: "AES-GCM",
         iv: connectionBytes(iv),
-        additionalData: appConnectionContext(request)
+        additionalData: appConnectionContext(request, env)
       },
       key,
       connectionBytes(ciphertext)
@@ -1904,7 +1905,7 @@ async function saveAppConnection(request, env, apiKey, model) {
     {
       name: "AES-GCM",
       iv,
-      additionalData: appConnectionContext(request)
+      additionalData: appConnectionContext(request, env)
     },
     key,
     data

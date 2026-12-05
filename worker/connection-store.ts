@@ -123,8 +123,11 @@ async function appConnectionRow(env: Environment) {
       .first<{ encrypted_connection: string | null }>();
   }
 }
-function appConnectionContext(request: Request) {
-  return connectionEncoder.encode('spoken-app-model:v1:' + new URL(request.url).origin);
+function appConnectionContext(request: Request, env: Environment) {
+  // Keep the app's encrypted record bound to its original origin across domain aliases.
+  // Browser cookies remain bound to the actual request origin above.
+  const origin = new URL(env.CANVAS_CONNECTION_ORIGIN || request.url).origin;
+  return connectionEncoder.encode('spoken-app-model:v1:' + origin);
 }
 export async function readAppConnection(
   request: Request,
@@ -156,7 +159,7 @@ export async function readAppConnection(
       {
         name: 'AES-GCM',
         iv: connectionBytes(iv),
-        additionalData: appConnectionContext(request),
+        additionalData: appConnectionContext(request, env),
       },
       key,
       connectionBytes(ciphertext),
@@ -197,7 +200,7 @@ export async function saveAppConnection(
     {
       name: 'AES-GCM',
       iv,
-      additionalData: appConnectionContext(request),
+      additionalData: appConnectionContext(request, env),
     },
     key,
     data,

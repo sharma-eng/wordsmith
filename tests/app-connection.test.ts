@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestAppStorage } from './d1-fixture.ts';
 import { handleRequest } from '../worker/index.ts';
-import { rememberConnection } from '../worker/connection-store.ts';
+import { readRememberedConnection, rememberConnection } from '../worker/connection-store.ts';
 const key = 'test-shared-app-credential';
 const request = (path, body, headers = {}) =>
   new Request('https://canvas.test' + path, {
@@ -144,6 +144,110 @@ test('cross-origin requests cannot cause app credential migration or writes', as
         .get().n,
       0,
     );
+  } finally {
+    database.close();
+  }
+});
+
+test('a custom domain reuses the original encrypted app connection without exposing or rewriting it', async () => {
+  const { env, database } = createTestAppStorage();
+  const customOrigin = 'https://davinci.example';
+  try {
+    await handleRequest(request('/api/connection', { sessionKey: key }), env, ready);
+    const stored = database
+      .prepare('SELECT encrypted_connection FROM app_model_connection WHERE id = 1')
+      .get().encrypted_connection;
+    const customConfig = new Request(customOrigin + '/api/config');
+    assert.equal((await handleRequest(customConfig, env)).status, 503);
+
+    const sharedEnvironment = { ...env, CANVAS_CONNECTION_ORIGIN: 'https://canvas.test' };
+    for (const configRequest of [request('/api/config'), customConfig]) {
+      const response = await handleRequest(configRequest, sharedEnvironment);
+      assert.equal(response.status, 200);
+      const config = await response.json();
+      assert.equal(config.configured, true);
+      assert.equal(config.connectionSource, 'app');
+      assert.ok(!JSON.stringify(config).includes(key));
+    }
+    assert.equal(
+      database.prepare('SELECT encrypted_connection FROM app_model_connection WHERE id = 1').get()
+        .encrypted_connection,
+      stored,
+    );
+
+    let authorization;
+    const scene = await handleRequest(
+      new Request(customOrigin + '/api/scene', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: customOrigin },
+        body: JSON.stringify({ transcript: 'Draw a red circle.' }),
+      }),
+      sharedEnvironment,
+      async (_, options) => {
+        authorization = options.headers.Authorization;
+        return new Response('data: test\n\n');
+      },
+    );
+    assert.equal(scene.status, 200);
+    assert.equal(authorization, 'Bearer ' + key);
+
+    const cookie = (
+      await rememberConnection(request('/api/config'), sharedEnvironment, key, 'gpt-4.1-mini')
+    ).split(';')[0];
+    assert.equal(
+      await readRememberedConnection(
+        new Request(customOrigin + '/api/config', { headers: { Cookie: cookie } }),
+        sharedEnvironment,
+      ),
+      null,
+    );
+  } finally {
+    database.close();
+  }
+});
+
+test('saving and disconnecting through a custom domain preserves shared state and origin protections', async () => {
+  const { env, database } = createTestAppStorage();
+  const sharedEnvironment = { ...env, CANVAS_CONNECTION_ORIGIN: 'https://canvas.test' };
+  const customOrigin = 'https://davinci.example';
+  try {
+    const connected = await handleRequest(
+      new Request(customOrigin + '/api/connection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: customOrigin },
+        body: JSON.stringify({ sessionKey: key }),
+      }),
+      sharedEnvironment,
+      ready,
+    );
+    assert.equal(connected.status, 200);
+    assert.equal(
+      (await (await handleRequest(request('/api/config'), env)).json()).configured,
+      true,
+    );
+
+    const foreign = await handleRequest(
+      new Request(customOrigin + '/api/connection', {
+        method: 'DELETE',
+        headers: { Origin: 'https://foreign.example' },
+      }),
+      sharedEnvironment,
+    );
+    assert.equal(foreign.status, 403);
+    const forgotten = await handleRequest(
+      new Request(customOrigin + '/api/connection', {
+        method: 'DELETE',
+        headers: { Origin: customOrigin },
+      }),
+      sharedEnvironment,
+    );
+    assert.equal(forgotten.status, 200);
+    for (const origin of ['https://canvas.test', customOrigin]) {
+      const config = await (
+        await handleRequest(new Request(origin + '/api/config'), sharedEnvironment)
+      ).json();
+      assert.equal(config.configured, false);
+    }
   } finally {
     database.close();
   }
