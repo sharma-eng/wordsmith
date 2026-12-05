@@ -1,5 +1,5 @@
 export type PainterId = 'main' | 'refine-1' | 'refine-2';
-export type OnboardingPhase = 'off' | 'permission' | 'intro' | 'listening' | 'words' | 'moving';
+export type OnboardingPhase = 'off' | 'intro' | 'listening' | 'words' | 'moving';
 
 export interface PainterView {
   id: PainterId;

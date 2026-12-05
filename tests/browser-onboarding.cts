@@ -183,19 +183,15 @@ fs.mkdirSync(artifacts, { recursive: true });
     const desktop = await scenario();
     const { page } = desktop;
     await page.waitForFunction(() => document.documentElement.dataset.onboarding === 'intro');
+    assert.equal(await page.evaluate(() => window.introFixture.calls.length), 0);
     assert.equal(
-      await page.evaluate(() => window.introFixture.calls.length),
+      await page.evaluate(() => window.introFixture.microphones.length),
       0,
-      'Permission preparation must not send speech or model requests',
+      'Opening the intro does not capture the microphone',
     );
     assert.equal(
-      await page.evaluate(() =>
-        window.introFixture.microphones.every((stream) =>
-          stream.getTracks().every((track) => track.readyState === 'ended'),
-        ),
-      ),
-      true,
-      'The permission-only microphone lease is released',
+      await page.locator('.introduction-tagline span').textContent(),
+      '“Let me paint a picture...”',
     );
     await page.waitForTimeout(2100);
     await page.screenshot({ path: path.join(artifacts, 'intro-light.png') });
@@ -306,6 +302,7 @@ fs.mkdirSync(artifacts, { recursive: true });
     await slow.context.close();
 
     const denied = await scenario({ denied: true });
+    await denied.page.locator('#start-first-thought').click();
     await denied.page.getByText('Microphone access wasn’t granted.', { exact: false }).waitFor();
     assert.equal(await denied.page.evaluate(() => window.introFixture.calls.length), 0);
     await denied.page.getByRole('button', { name: 'Start with text', exact: true }).click();
@@ -360,7 +357,7 @@ fs.mkdirSync(artifacts, { recursive: true });
       JSON.stringify(
         {
           passed: true,
-          permissionOnlyCaptureReleased: true,
+          noCaptureBeforeSpeak: true,
           requestsStartWithSpeech: true,
           timedHandoff: true,
           waitsForRealDrawing: true,
@@ -377,7 +374,7 @@ fs.mkdirSync(artifacts, { recursive: true });
       ),
     );
     console.log(
-      'PASS first-use permission, brand reveal, live words, four-second handoff, early streamed drawing, real waveform, mute cleanup, auto-scroll, denial fallback, returning visitors, reduced motion, and mobile dark mode. Model streams and recognition are controlled test fixtures; waveform uses an actual Web Audio test signal.',
+      'PASS single intro, click-to-enable microphone, live words, four-second handoff, early streamed drawing, real waveform, mute cleanup, auto-scroll, denial fallback, returning visitors, reduced motion, and mobile dark mode. Model streams and recognition are controlled test fixtures; waveform uses an actual Web Audio test signal.',
     );
     passed = true;
   } finally {

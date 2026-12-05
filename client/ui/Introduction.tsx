@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { UiState, UiStore } from './store.ts';
 import type { CanvasActions } from './types.ts';
 import { showSpeechWaveform } from '../speech-waveform.ts';
@@ -47,17 +47,19 @@ export function Introduction({
     return () => window.removeEventListener('keydown', handleEscape);
   }, [phase, actions]);
 
-  const prepareMicrophone = useCallback(async () => {
-    if (!actions) return;
+  async function startSpeaking() {
+    if (!actions || isRequestingPermission) return;
     setPermissionError('');
     setRequestingPermission(true);
     try {
       const microphone = await actions.acquireMicrophone();
       microphone.release();
-      if (alive.current && ui.getSnapshot().onboardingPhase === 'permission')
-        ui.update({ onboardingPhase: 'intro' });
+      if (alive.current && ui.getSnapshot().onboardingPhase === 'intro') {
+        ui.update({ onboardingPhase: 'listening' });
+        actions.startFirstThought();
+      }
     } catch (error) {
-      if (!alive.current || ui.getSnapshot().onboardingPhase !== 'permission') return;
+      if (!alive.current || ui.getSnapshot().onboardingPhase !== 'intro') return;
       const denied = error instanceof DOMException && error.name === 'NotAllowedError';
       setPermissionError(
         denied
@@ -67,7 +69,7 @@ export function Introduction({
     } finally {
       if (alive.current) setRequestingPermission(false);
     }
-  }, [actions, ui]);
+  }
 
   useLayoutEffect(() => {
     if (!actions || initialized.current) return;
@@ -76,9 +78,8 @@ export function Introduction({
       if (savedPreference('davinci:compact-transcript') === 'on') actions.finishIntroduction();
       return;
     }
-    ui.update({ onboardingPhase: 'permission', isTranscriptOpen: false });
-    void prepareMicrophone();
-  }, [actions, prepareMicrophone, ui]);
+    ui.update({ onboardingPhase: 'intro', isTranscriptOpen: false });
+  }, [actions, ui]);
 
   useEffect(() => {
     if (phase === 'listening' && state.transcript.trim()) ui.update({ onboardingPhase: 'words' });
@@ -144,10 +145,6 @@ export function Introduction({
     };
   }, [phase, actions]);
 
-  function startSpeaking() {
-    ui.update({ onboardingPhase: 'listening' });
-    actions?.startFirstThought();
-  }
   function useText() {
     actions?.finishIntroduction();
     actions?.openTranscript();
@@ -176,110 +173,84 @@ export function Introduction({
           <button className="skip-introduction" onClick={() => actions?.finishIntroduction()}>
             Skip intro
           </button>
-          {phase === 'permission' ? (
-            <div className="microphone-welcome">
-              <span className="permission-mark">
+          <div className="introduction-brand">
+            <h1 ref={logo} className="introduction-logo">
+              DaVinci<span>.</span>
+            </h1>
+            <div className="introduction-tagline">
+              <span>“Let me paint a picture...”</span>
+              <svg aria-hidden="true" viewBox="0 0 360 16" preserveAspectRatio="none">
+                <path d="M 3 10 C 70 2 190 14 357 5" />
+              </svg>
+            </div>
+          </div>
+          {phase === 'intro' && (
+            <div className="introduction-invitation">
+              <button
+                id="start-first-thought"
+                className="introduction-start"
+                disabled={isRequestingPermission}
+                onClick={() => void startSpeaking()}
+              >
                 <Icon name="mic" />
-              </span>
-              <h1>
-                A little room
-                <br />
-                <em>for your voice.</em>
-              </h1>
-              <p>Allow your microphone. Your ideas come next.</p>
-              <p className="permission-status" role="status">
-                {permissionError ||
-                  (isRequestingPermission
-                    ? 'Waiting for microphone permission…'
-                    : 'Your microphone stays off until you start.')}
-              </p>
-              {!!permissionError && (
-                <button className="introduction-start" onClick={() => void prepareMicrophone()}>
-                  Enable microphone
+                {isRequestingPermission ? 'Opening microphone…' : 'Speak your idea'}
+              </button>
+              {permissionError && (
+                <div className="introduction-permission-help">
+                  <p role="status">{permissionError}</p>
+                  <button className="introduction-text" onClick={useText}>
+                    Start with text
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+          {isSpeakingStage && (
+            <div className="first-thought">
+              <div
+                id="first-transcript"
+                ref={words}
+                className="first-transcript"
+                aria-live="polite"
+                aria-atomic="false"
+              >
+                {state.transcript.trim() ? (
+                  state.transcript
+                    .trim()
+                    .split(/\s+/)
+                    .map((word, index) => (
+                      <span key={index} className="first-word">
+                        {word}{' '}
+                      </span>
+                    ))
+                ) : (
+                  <span className="first-thought-prompt">
+                    {state.isSpeechConnecting ? 'Opening your microphone…' : 'What’s on your mind?'}
+                  </span>
+                )}
+              </div>
+              <div className="first-thought-status" role="status">
+                {listeningMessage}
+              </div>
+              {showConnectionHelp && (
+                <button className="introduction-text" onClick={() => actions?.openModelDialog()}>
+                  Open model connection
                 </button>
               )}
-              <button className="introduction-text" onClick={useText}>
-                Start with text
+              <button
+                className="introduction-text"
+                onClick={() =>
+                  state.isListening ? actions?.toggleMicrophone() : actions?.startFirstThought()
+                }
+              >
+                {state.isListening ? 'Pause listening' : 'Resume listening'}
               </button>
+              {!state.isListening && !state.isSpeechConnecting && (
+                <button className="introduction-text" onClick={useText}>
+                  Start with text
+                </button>
+              )}
             </div>
-          ) : (
-            <>
-              <div className="introduction-brand">
-                <h1 ref={logo} className="introduction-logo">
-                  DaVinci<span>.</span>
-                </h1>
-                <div className="introduction-tagline" aria-label="A canvas for thinking out loud.">
-                  <span aria-hidden="true">A canvas for thinking out loud.</span>
-                  <svg aria-hidden="true" viewBox="0 0 360 16" preserveAspectRatio="none">
-                    <path d="M 3 10 C 70 2 190 14 357 5" />
-                  </svg>
-                </div>
-              </div>
-              {phase === 'intro' && (
-                <div className="introduction-invitation">
-                  <button
-                    id="start-first-thought"
-                    className="introduction-start"
-                    onClick={startSpeaking}
-                  >
-                    <Icon name="mic" />
-                    Speak your idea
-                  </button>
-                </div>
-              )}
-              {isSpeakingStage && (
-                <div className="first-thought">
-                  <div
-                    id="first-transcript"
-                    ref={words}
-                    className="first-transcript"
-                    aria-live="polite"
-                    aria-atomic="false"
-                  >
-                    {state.transcript.trim() ? (
-                      state.transcript
-                        .trim()
-                        .split(/\s+/)
-                        .map((word, index) => (
-                          <span key={index} className="first-word">
-                            {word}{' '}
-                          </span>
-                        ))
-                    ) : (
-                      <span className="first-thought-prompt">
-                        {state.isSpeechConnecting
-                          ? 'Opening your microphone…'
-                          : 'What’s on your mind?'}
-                      </span>
-                    )}
-                  </div>
-                  <div className="first-thought-status" role="status">
-                    {listeningMessage}
-                  </div>
-                  {showConnectionHelp && (
-                    <button
-                      className="introduction-text"
-                      onClick={() => actions?.openModelDialog()}
-                    >
-                      Open model connection
-                    </button>
-                  )}
-                  <button
-                    className="introduction-text"
-                    onClick={() =>
-                      state.isListening ? actions?.toggleMicrophone() : actions?.startFirstThought()
-                    }
-                  >
-                    {state.isListening ? 'Pause listening' : 'Resume listening'}
-                  </button>
-                  {!state.isListening && !state.isSpeechConnecting && (
-                    <button className="introduction-text" onClick={useText}>
-                      Start with text
-                    </button>
-                  )}
-                </div>
-              )}
-            </>
           )}
         </section>
       )}

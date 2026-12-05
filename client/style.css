@@ -154,8 +154,7 @@ button:hover {
 .inline-control svg,
 .type-instead svg,
 .voice-symbol svg,
-.introduction-start svg,
-.permission-mark svg {
+.introduction-start svg {
   width: 19px;
   height: 19px;
   fill: none;
@@ -1968,7 +1967,6 @@ body[data-rich='true'] #follow[aria-pressed='true']:before {
   transition: opacity 700ms var(--intro-ease);
 }
 html[data-onboarding='pending'] .canvas-workspace,
-html[data-onboarding='permission'] .canvas-workspace,
 html[data-onboarding='intro'] .canvas-workspace {
   opacity: 0;
 }
@@ -2064,47 +2062,10 @@ html[data-onboarding='moving'] .site-header .brand {
     bottom: calc(52px + env(safe-area-inset-bottom, 0px));
   }
 }
-.microphone-welcome {
-  position: absolute;
-  left: 50%;
-  top: 47%;
-  width: min(88vw, 520px);
-  transform: translate(-50%, -50%);
+.introduction-permission-help {
+  max-width: min(360px, 86vw);
   text-align: center;
-  animation: introduction-arrive 900ms var(--intro-ease) both;
-}
-.permission-mark {
-  display: grid;
-  place-items: center;
-  margin: 0 auto 30px;
-  width: 58px;
-  height: 58px;
-  color: var(--accent);
-  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
-  border-radius: 50%;
-  box-shadow: 0 0 38px color-mix(in srgb, var(--accent) 8%, transparent);
-}
-.permission-mark svg {
-  width: 22px;
-  height: 22px;
-}
-.microphone-welcome h1 {
-  margin: 0 0 28px;
-  font: 400 clamp(50px, 6vw, 76px)/1.05 var(--serif);
-  letter-spacing: -2px;
-}
-.microphone-welcome h1 em {
-  font-weight: 400;
-  color: var(--accent);
-}
-.microphone-welcome > p {
-  font-size: 16px;
-  line-height: 1.7;
   color: var(--muted);
-}
-.microphone-welcome .permission-status {
-  margin: 22px auto;
-  max-width: 380px;
   font-size: 14px;
 }
 .introduction-brand {
@@ -2131,7 +2092,7 @@ html[data-onboarding='moving'] .site-header .brand {
   position: relative;
   width: max-content;
   margin: 28px auto 0;
-  font: 400 clamp(16px, 1.6vw, 20px)/1.5 var(--serif);
+  font: italic 400 clamp(16px, 1.6vw, 20px)/1.5 var(--serif);
   color: var(--muted);
   transition: opacity 400ms ease;
 }
